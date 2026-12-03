@@ -50,6 +50,22 @@ The service name and stage come from `APP_NAME` and `APP_ENV`. To set other [opt
 flarelaravel.Install(bootstrap.Options(), flare.WithLogLevel(slog.LevelWarn))
 ```
 
+## The logged-in user
+
+Reports have the ID of the logged-in user. To also show the email address and the name, tell Flare how to read them from your user model:
+
+```go
+flarelaravel.Install(bootstrap.Options(),
+	flarelaravel.WithUser(func(user *models.User) flarelaravel.User {
+		return flarelaravel.User{Email: user.Email, Name: user.Name}
+	}),
+)
+```
+
+`User.Attributes` holds other values to show, such as a plan or a team.
+
+A job or a command has no logged-in user, unless you set one with `auth.WithUser`.
+
 ## Good to know
 
 - **`Install` replaces the trace exporter that the `OTEL_*` variables configure.**

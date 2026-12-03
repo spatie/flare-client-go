@@ -41,9 +41,9 @@ type occurrence struct {
 }
 
 func newOccurrence(
-	ctx context.Context, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
+	attributes map[string]any, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
 ) *occurrence {
-	cfg := reportConfig{attributes: scope.Attributes(ctx)}
+	cfg := reportConfig{attributes: attributes}
 	for _, opt := range opts {
 		opt(&cfg)
 	}

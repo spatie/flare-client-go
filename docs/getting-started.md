@@ -112,6 +112,7 @@ Any library with OpenTelemetry instrumentation works with it.
 | `WithTraceSampleRate` | Share of traces to send, from 0 to 1. | `0.1` |
 | `WithTrustedTraceParent` | Follow the sampling decision of an incoming `traceparent` header. | not trusted |
 | `WithCensoredClientIPs` | Do not send the IP address of the client that made a request. | IP is sent |
+| `WithContextAttributes` | Function that reads attributes for each reported error from its context, such as the logged-in user. | none |
 | `WithSpanProcessor` | Add an OpenTelemetry span processor to the tracer provider. | none |
 | `WithLogLevel` | Lowest log level that `LogHandler` sends. | `slog.LevelInfo` |
 | `WithApplicationModules` | Module paths that count as application code in stack traces. | main module |

@@ -130,6 +130,7 @@ func (p *Package) start(app *laravel.Registrar) (*flare.Client, error) {
 		flare.WithStage(string(cfg.App.Env)),
 		flare.WithFramework("laravel-go", frameworkVersion()),
 		flare.WithSpanProcessor(entryPoints{}),
+		flare.WithContextAttributes(userAttributes),
 	}
 	if url := env.String("FLARE_URL", ""); url != "" {
 		opts = append(opts, flare.WithEndpoint(url))

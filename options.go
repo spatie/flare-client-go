@@ -1,6 +1,7 @@
 package flare
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -33,6 +35,7 @@ type config struct {
 	trustRemote    bool
 	censorIPs      bool
 	spanProcessors []sdktrace.SpanProcessor
+	resolvers      []func(context.Context) map[string]any
 	logLevel       slog.Leveler
 	onError        func(error)
 }
@@ -75,6 +78,9 @@ func (c config) validate() error {
 	}
 	if c.onError == nil {
 		return errors.New("flare: error handler is nil")
+	}
+	if slices.ContainsFunc(c.resolvers, func(resolve func(context.Context) map[string]any) bool { return resolve == nil }) {
+		return errors.New("flare: context attributes function is nil")
 	}
 
 	return nil
@@ -142,6 +148,14 @@ func WithTrustedTraceParent() Option {
 // other clients.
 func WithCensoredClientIPs() Option {
 	return func(c *config) { c.censorIPs = true }
+}
+
+// WithContextAttributes adds attributes to each reported error. The client
+// calls resolve with the context of the report, so resolve can read what the
+// context carries, such as the logged-in user. Attributes from
+// [ContextWithAttributes] and [WithAttribute] win over these.
+func WithContextAttributes(resolve func(ctx context.Context) map[string]any) Option {
+	return func(c *config) { c.resolvers = append(c.resolvers, resolve) }
 }
 
 // WithSpanProcessor adds an OpenTelemetry span processor to the client's

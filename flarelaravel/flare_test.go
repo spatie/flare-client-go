@@ -14,6 +14,7 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/console"
 	"go.laravel.com/laraveltest"
@@ -65,7 +66,7 @@ func routes(route *routing.Router, _ *config.Config) {
 // newApp starts a Laravel application with Flare installed, sending to a
 // local stand-in for Flare. The returned function flushes the client and
 // returns what that server received.
-func newApp(t *testing.T, key string) (*laraveltest.Client, func() []sent) {
+func newApp(t *testing.T, key string, opts ...flare.Option) (*laraveltest.Client, func() []sent) {
 	t.Helper()
 
 	requests := make(chan sent, 100)
@@ -78,9 +79,12 @@ func newApp(t *testing.T, key string) (*laraveltest.Client, func() []sent) {
 	}))
 	t.Cleanup(server.Close)
 
-	pkg := New(flare.WithTraceSampleRate(1))
+	pkg := New(append([]flare.Option{flare.WithTraceSampleRate(1)}, opts...)...)
 	app := laraveltest.New(t, laravel.Options{
-		Routes:         laravel.Routes{Web: routes},
+		Routes: laravel.Routes{Web: routes},
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Web.Append(auth.Session[customer]{})
+		},
 		Jobs:           []any{failingJob{}},
 		Commands:       []laravel.Command{failingCommand{}},
 		Packages:       []laravel.Package{pkg},
@@ -408,5 +412,64 @@ func TestLocations(t *testing.T) {
 	}
 	if got := seen.take("not an error line"); got != "" {
 		t.Errorf("take = %q for a line that is not Laravel's error line", got)
+	}
+}
+
+// customer is the user model of the test application.
+type customer struct {
+	ID    int64
+	Name  string
+	Email string
+}
+
+func TestPackage_reportsTheLoggedInUser(t *testing.T) {
+	app, flush := newApp(t, "test-key", WithUser(func(user *customer) User {
+		return User{Email: user.Email, Name: user.Name, Attributes: map[string]any{"plan": "pro"}}
+	}))
+
+	app.ActingAs(&customer{ID: 7, Name: "Ada", Email: "ada@example.com"}).
+		Get("/fail").AssertStatus(http.StatusInternalServerError)
+
+	attributes := find(t, flush(), "/v1/errors")["attributes"].(map[string]any)
+	wantAttributes(t, attributes, map[string]any{
+		"user.id":        "7",
+		"user.email":     "ada@example.com",
+		"user.full_name": "Ada",
+	})
+	if plan := attributes["user.attributes"].(map[string]any)["plan"]; plan != "pro" {
+		t.Errorf("user.attributes.plan = %v, want pro", plan)
+	}
+}
+
+func TestPackage_reportsOnlyTheIDWithoutWithUser(t *testing.T) {
+	app, flush := newApp(t, "test-key")
+
+	app.ActingAs(&customer{ID: 7, Email: "ada@example.com"}).Get("/fail")
+
+	attributes := find(t, flush(), "/v1/errors")["attributes"].(map[string]any)
+	if attributes["user.id"] != "7" {
+		t.Errorf("user.id = %v, want 7", attributes["user.id"])
+	}
+	if _, ok := attributes["user.email"]; ok {
+		t.Error("user.email is sent without WithUser")
+	}
+}
+
+func TestPackage_reportsNoUserForGuests(t *testing.T) {
+	// The describe function is for another type than the one that logs in.
+	app, flush := newApp(t, "test-key", WithUser(func(*struct{ ID int64 }) User {
+		return User{Email: "wrong@example.com"}
+	}))
+
+	app.Get("/fail")
+	app.ActingAs(&customer{ID: 7}).Get("/fail")
+
+	for _, s := range flush() {
+		if s.path != "/v1/errors" {
+			continue
+		}
+		if _, ok := s.body["attributes"].(map[string]any)["user.email"]; ok {
+			t.Error("user.email is sent for a guest or for another user type")
+		}
 	}
 }

@@ -67,7 +67,7 @@ The app listens on http://localhost:8000. `./traffic.sh` sends a mix of requests
 | `/report` | An error reported with `r.Report`, without failing the request. |
 | `/panic` | A panic that Laravel recovers. |
 | `/log` | Two log records, linked to the trace of the request. |
-| `/login/1`, `/logout` | Logs a user in and out. |
+| `/login/1`, `/logout` | Logs a user in and out. After a login, the reports of the web routes show that user. |
 | `/api/users`, `/api/users/1`, `/api/users/1/orders` | One query, a query with a bound value, and two queries in one request. |
 | `/api/query-error` | A query that fails, because the table does not exist. |
 | `/api/shop/dashboard` | Four queries at the same time, the cache and an N+1 query pattern. |
@@ -93,6 +93,11 @@ A checkout body looks like this:
 
 ### Notes
 
-- The integration does not send the logged-in user yet, so a report after `/login/1` shows no user.
+- To see a logged-in user on a report, log in and then send an error with the same session cookie. Only the web routes have a session.
+
+  ```sh
+  curl -c storage/app/cookies.txt http://localhost:8000/login/1
+  curl -b storage/app/cookies.txt http://localhost:8000/error
+  ```
 - The playground has its own `.golangci.yml`, because the code of the installer does not follow this repository's lint rules.
 - `make test` skips the playground, because its tests need a database.
