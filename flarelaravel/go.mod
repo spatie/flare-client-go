@@ -3,7 +3,7 @@ module github.com/spatie/flare-client-go/flarelaravel
 go 1.27
 
 require (
-	github.com/spatie/flare-client-go v0.0.0
+	github.com/spatie/flare-client-go v0.1.0
 	go.laravel.com v0.1.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -42,5 +42,3 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-replace github.com/spatie/flare-client-go => ../
