@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -227,7 +229,7 @@ func TestPackage_reportsReturnedErrors(t *testing.T) {
 
 	report := find(t, all, "/v1/errors")
 	for key, want := range map[string]any{
-		"exceptionClass":     "*errors.errorString",
+		"exceptionClass":     "error",
 		"message":            "database is down",
 		"handled":            true,
 		"overriddenGrouping": "exception_message_and_class",
@@ -365,5 +367,46 @@ func TestPackage_Shutdown(t *testing.T) {
 	}
 	if err := New().Shutdown(ctx); err != nil {
 		t.Errorf("Shutdown before the application started: %v", err)
+	}
+}
+
+func TestPackage_showsWhereAnErrorWasReturned(t *testing.T) {
+	app, flush := newApp(t, "test-key")
+
+	app.Get("/fail").AssertStatus(http.StatusInternalServerError)
+
+	report := find(t, flush(), "/v1/errors")
+	stack, _ := report["stacktrace"].([]any)
+	if len(stack) != 1 {
+		t.Fatalf("got %d frames, want the one place Laravel logged", len(stack))
+	}
+	top, _ := stack[0].(map[string]any)
+	if file, _ := top["file"].(string); !strings.HasSuffix(file, "flarelaravel/flare_test.go") {
+		t.Errorf("file = %v, want the file of the handler", top["file"])
+	}
+	if top["isApplicationFrame"] != true {
+		t.Error("the frame is not an application frame")
+	}
+	if top["codeSnippet"] == nil {
+		t.Error("the frame has no code snippet")
+	}
+}
+
+func TestLocations(t *testing.T) {
+	var seen locations
+	logger := slog.New(&seen)
+
+	logger.Error("database is down", "location", "/app/web.go:12", "type", "*errors.errorString")
+	logger.Error("not an error line", "location", "/app/web.go:99")
+	logger.Info("database is down", "location", "/app/other.go:1", "type", "x")
+
+	if got := seen.take("database is down"); got != "/app/web.go:12" {
+		t.Errorf("take = %q, want the logged location", got)
+	}
+	if got := seen.take("database is down"); got != "" {
+		t.Errorf("second take = %q, want nothing", got)
+	}
+	if got := seen.take("not an error line"); got != "" {
+		t.Errorf("take = %q for a line that is not Laravel's error line", got)
 	}
 }

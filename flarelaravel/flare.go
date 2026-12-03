@@ -62,6 +62,8 @@ type Package struct {
 
 	mu     sync.Mutex
 	client *flare.Client
+
+	locations locations
 }
 
 var _ laravel.Package = (*Package)(nil)
@@ -84,7 +86,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 
 	app.Errors(web.Errors{Report: p.report})
 	app.LogHandler(func(next slog.Handler) slog.Handler {
-		return slog.NewMultiHandler(next, web.LogHandler(client.LogHandler()))
+		return slog.NewMultiHandler(next, &p.locations, web.LogHandler(client.LogHandler()))
 	})
 	app.Middleware(func(m *laravel.Middleware) {
 		m.Global.Prepend(describeRequest{censorIPs: client.CensorsClientIPs()})
@@ -171,12 +173,36 @@ func (p *Package) report(ctx context.Context, err error) {
 		return
 	}
 
-	// A returned error has no stack of its own, and the stack of this hook
-	// is the same for every error. So Flare must not group by stack.
-	client.Report(ctx, err, append(opts,
-		flare.WithGrouping(flare.GroupByMessageAndClass),
-		flare.WithSkippedFrames(hookFrame, frameworkModule),
-	)...)
+	// A returned error has no stack of its own, so Flare must not group by
+	// stack. Laravel's location is the best place to show. Without one, the
+	// stack of this hook starts at the code that reported the error.
+	opts = append(opts, flare.WithGrouping(flare.GroupByMessageAndClass))
+	if location := p.locations.take(err.Error()); location != "" {
+		opts = append(opts, flare.WithStackTrace(frameAt(handlerName(ctx), location)))
+	} else {
+		opts = append(opts, flare.WithSkippedFrames(hookFrame, frameworkModule))
+	}
+
+	client.Report(ctx, err, opts...)
+}
+
+// frameAt returns a stack trace of one frame, in the format of
+// runtime/debug.Stack. location is a file and line: "/app/web.go:12".
+func frameAt(function, location string) []byte {
+	return []byte(function + "(...)\n\t" + location + "\n")
+}
+
+// handlerName returns the function that handles the request or job of ctx,
+// or "" when it is unknown.
+func handlerName(ctx context.Context) string {
+	if r, ok := ctx.(*web.Request); ok {
+		return r.Route().Handler
+	}
+	if attempt := attemptOf(ctx); attempt != nil {
+		return attempt.Name() + ".Handle"
+	}
+
+	return ""
 }
 
 func parseRate(value string) (float64, error) {

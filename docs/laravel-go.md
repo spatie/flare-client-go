@@ -55,7 +55,8 @@ flarelaravel.Install(bootstrap.Options(), flare.WithLogLevel(slog.LevelWarn))
 - **`Install` replaces the trace exporter that the `OTEL_*` variables configure.**
 - **If your options already set a `TracerProvider`, `Install` keeps yours.** Traces then do not go to Flare. Errors and logs still do, but Laravel no longer shuts Flare down, so what is queued when the application stops is lost. See [Your own tracer provider](#your-own-tracer-provider).
 - **Credentials in URLs are redacted**, such as the `signature` of a signed URL. Pass `flare.WithCensoredClientIPs()` to `Install` to leave out the client's IP address.
-- **Errors that a handler returns have no useful stack trace.** Go errors carry none, so Flare groups these errors by type and message. Panics show the place of the panic.
+- **An error that a handler returns shows one line, not a stack trace.** Go errors carry no stack. Flare shows the place Laravel logs for the error: the line that returned it, or where the job or command is declared. Flare groups these errors by type and message. Panics show the full stack.
+- **That place comes from Laravel's own error log line.** Laravel does not pass it to packages, so the integration reads it there. If a later Laravel version changes that line, these errors show the framework's stack again.
 
 ## Your own tracer provider
 

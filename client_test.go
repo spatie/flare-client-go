@@ -136,7 +136,7 @@ func TestClient_Report(t *testing.T) {
 	}
 
 	for key, want := range map[string]any{
-		"exceptionClass": "*errors.errorString",
+		"exceptionClass": "error",
 		"message":        "loading user: unexpected EOF",
 		"handled":        true,
 	} {
@@ -683,4 +683,17 @@ func TestClient_Report_tellsFailuresApart(t *testing.T) {
 			t.Fatal("the error handler never got ErrQueueFull")
 		}
 	})
+}
+
+func TestClient_Report_withClass(t *testing.T) {
+	t.Parallel()
+
+	client, requests := newTestClient(t, http.StatusCreated)
+
+	client.Report(context.Background(), errors.New("card declined"), WithClass("PaymentFailed"))
+	flush(t, client)
+
+	if got := next(t, requests).body["exceptionClass"]; got != "PaymentFailed" {
+		t.Errorf("exceptionClass = %v, want PaymentFailed", got)
+	}
 }

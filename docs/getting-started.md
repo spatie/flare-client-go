@@ -62,6 +62,12 @@ To attach data to one error:
 client.Report(ctx, err, flare.WithAttribute("order.id", order.ID))
 ```
 
+To give an error a name of your own:
+
+```go
+client.Report(ctx, err, flare.WithClass("PaymentFailed"))
+```
+
 To attach data to every error reported with a context:
 
 ```go
@@ -115,6 +121,7 @@ Any library with OpenTelemetry instrumentation works with it.
 
 ## Good to know
 
+- **Most Go errors have no useful type.** Flare shows the type of the error, such as `*fs.PathError`. Errors made with `errors.New` and `fmt.Errorf` all share one type, so they show as `error`. Use `WithClass` to name them.
 - **Go errors have no stack trace.** The stack trace of a report shows where `Report` was called, not where the error was created. Report an error close to where it happens. Panics do show the place of the panic.
 - **Code snippets need the source files.** Flare shows them when the Go source is on the machine that runs the binary. In most production images it is not.
 - **`Report`, logging and tracing never block.** If Flare is slow or down, reports are dropped. `Recover`, `Flush` and `Shutdown` do wait.

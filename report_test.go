@@ -18,11 +18,12 @@ func TestErrorClass(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"plain error", errors.New("boom"), "*errors.errorString"},
+		{"plain error", errors.New("boom"), "error"},
 		{"typed error", pathErr, "*fs.PathError"},
 		{"wrapped once", fmt.Errorf("reading: %w", pathErr), "*fs.PathError"},
 		{"wrapped twice", fmt.Errorf("a: %w", fmt.Errorf("b: %w", pathErr)), "*fs.PathError"},
-		{"joined", errors.Join(pathErr, errors.New("boom")), "*errors.joinError"},
+		{"joined", errors.Join(pathErr, errors.New("boom")), "error"},
+		{"wrapped plain error", fmt.Errorf("a: %w", errors.New("boom")), "error"},
 	}
 
 	for _, tt := range tests {

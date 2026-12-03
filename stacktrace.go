@@ -230,6 +230,11 @@ func (c *Client) isApplication(pkg, file string) bool {
 	if pkg == "main" {
 		return true
 	}
+	// A frame without a function, as an integration can pass: go by the
+	// file. Dependencies live in the module cache ("name@version").
+	if pkg == "" {
+		return file != "" && !strings.Contains(file, "@")
+	}
 
 	if len(c.cfg.appModules) > 0 {
 		for _, module := range c.cfg.appModules {

@@ -181,6 +181,7 @@ type reportConfig struct {
 	attributes map[string]any
 	grouping   Grouping
 	stack      []byte
+	class      string
 	skipped    []string
 }
 
@@ -200,6 +201,13 @@ func WithAttribute(key string, value any) ReportOption {
 // WithGrouping overrides how Flare groups this error.
 func WithGrouping(grouping Grouping) ReportOption {
 	return func(c *reportConfig) { c.grouping = grouping }
+}
+
+// WithClass sets the name Flare shows for the error, such as
+// "PaymentFailed". By default that is the type of the error, or "error"
+// for errors made with errors.New and fmt.Errorf, whose type says nothing.
+func WithClass(name string) ReportOption {
+	return func(c *reportConfig) { c.class = name }
 }
 
 // WithSkippedFrames drops the frames at the top of the stack trace whose

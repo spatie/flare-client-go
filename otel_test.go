@@ -117,7 +117,7 @@ func TestClient_TracerProvider(t *testing.T) {
 	eventAttributes := attributes(t, dig(t, event, "attributes"))
 	for key, want := range map[string]any{
 		"flare.span_event_type": "exception",
-		"exception.type":        "*errors.errorString",
+		"exception.type":        "error",
 		"exception.message":     "boom",
 		"exception.handled":     true,
 	} {
