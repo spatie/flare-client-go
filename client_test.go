@@ -136,7 +136,7 @@ func TestClient_Report(t *testing.T) {
 	}
 
 	for key, want := range map[string]any{
-		"exceptionClass": "*errors.errorString",
+		"exceptionClass": "error",
 		"message":        "loading user: unexpected EOF",
 		"handled":        true,
 	} {
@@ -683,4 +683,47 @@ func TestClient_Report_tellsFailuresApart(t *testing.T) {
 			t.Fatal("the error handler never got ErrQueueFull")
 		}
 	})
+}
+
+func TestClient_Report_withClass(t *testing.T) {
+	t.Parallel()
+
+	client, requests := newTestClient(t, http.StatusCreated)
+
+	client.Report(context.Background(), errors.New("card declined"), WithClass("PaymentFailed"))
+	flush(t, client)
+
+	if got := next(t, requests).body["exceptionClass"]; got != "PaymentFailed" {
+		t.Errorf("exceptionClass = %v, want PaymentFailed", got)
+	}
+}
+
+func TestClient_Report_withContextAttributes(t *testing.T) {
+	t.Parallel()
+
+	type tenant struct{}
+	failed := make(chan error, 1)
+	client, requests := newTestClient(t, http.StatusCreated,
+		WithContextAttributes(func(ctx context.Context) map[string]any {
+			return map[string]any{"tenant": ctx.Value(tenant{}), "user.id": "from the resolver"}
+		}),
+		WithContextAttributes(func(context.Context) map[string]any { panic("broken resolver") }),
+		WithErrorHandler(func(err error) { failed <- err }),
+	)
+
+	ctx := context.WithValue(context.Background(), tenant{}, "acme")
+	ctx = ContextWithAttributes(ctx, map[string]any{"user.id": "from the context"})
+	client.Report(ctx, errors.New("card declined"))
+	flush(t, client)
+
+	attributes := next(t, requests).body["attributes"].(map[string]any)
+	if got := attributes["tenant"]; got != "acme" {
+		t.Errorf("tenant = %v, want acme", got)
+	}
+	if got := attributes["user.id"]; got != "from the context" {
+		t.Errorf("user.id = %v, want the value of the context", got)
+	}
+	if err := <-failed; !strings.Contains(err.Error(), "broken resolver") {
+		t.Errorf("error handler got %v, want the panic of the resolver", err)
+	}
 }

@@ -8,13 +8,14 @@ Go client for Flare (flareapp.io): errors, logs, and traces.
 - `/flarehttp` — `net/http` middleware. Same module as the root.
 - `/flarelaravel` — Laravel Go integration. Separate Go module, needs Go 1.27.
 - `/docs` — user documentation. The README links to it.
+- `/playgrounds` — small apps to try the client by hand. Each is its own Go module.
 
 ## Commands
 
-- `make test` — tests for both modules
-- `make lint` — golangci-lint for both modules
+- `make test` — tests for all modules
+- `make lint` — golangci-lint for all modules
 - `make fmt` — format
-- `make tidy` — `go mod tidy` for both modules
+- `make tidy` — `go mod tidy` for all modules
 
 ## Go development
 

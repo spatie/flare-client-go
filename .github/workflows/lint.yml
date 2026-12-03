@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [".", "flarelaravel"]
+        module: [".", "flarelaravel", "playgrounds/http", "playgrounds/laravel"]
 
     steps:
       - uses: actions/checkout@v7

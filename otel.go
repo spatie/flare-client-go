@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel/attribute"
@@ -51,13 +54,12 @@ func (c *Client) LoggerProvider() log.LoggerProvider {
 
 // LogHandler returns a [slog.Handler] that sends log records to Flare.
 // Records logged with a context that carries a span are linked to its trace.
+// Flare shows the package that logged a record as its target.
 func (c *Client) LogHandler() slog.Handler {
-	return minLevelHandler{
-		Handler: otelslog.NewHandler(scopeName,
-			otelslog.WithLoggerProvider(c.LoggerProvider()),
-			otelslog.WithVersion(Version),
-		),
-		level: c.cfg.logLevel,
+	return logHandler{
+		provider: c.LoggerProvider(),
+		level:    c.cfg.logLevel,
+		byCaller: &sync.Map{},
 	}
 }
 
@@ -237,21 +239,60 @@ func (e spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnly
 	return nil
 }
 
-// minLevelHandler drops records below level.
-type minLevelHandler struct {
-	slog.Handler
-
-	level slog.Leveler
+// logHandler drops records below level and sends the rest under the
+// package that logged them. OpenTelemetry calls that name the scope.
+type logHandler struct {
+	provider log.LoggerProvider
+	level    slog.Leveler
+	// steps are the WithAttrs and WithGroup calls so far. Each package gets
+	// its own handler, and they are replayed on it.
+	steps []func(slog.Handler) slog.Handler
+	// byCaller holds the handler for each place that logs, by program counter.
+	byCaller *sync.Map
 }
 
-func (h minLevelHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	return level >= h.level.Level() && h.Handler.Enabled(ctx, level)
+func (h logHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= h.level.Level()
 }
 
-func (h minLevelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return minLevelHandler{h.Handler.WithAttrs(attrs), h.level}
+func (h logHandler) Handle(ctx context.Context, record slog.Record) error {
+	if cached, ok := h.byCaller.Load(record.PC); ok {
+		return cached.(slog.Handler).Handle(ctx, record) //nolint:forcetypeassert // only handlers are stored
+	}
+
+	var handler slog.Handler = otelslog.NewHandler(packageOf(record.PC), otelslog.WithLoggerProvider(h.provider))
+	for _, step := range h.steps {
+		handler = step(handler)
+	}
+	h.byCaller.Store(record.PC, handler)
+
+	return handler.Handle(ctx, record)
 }
 
-func (h minLevelHandler) WithGroup(name string) slog.Handler {
-	return minLevelHandler{h.Handler.WithGroup(name), h.level}
+func (h logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return h.with(func(next slog.Handler) slog.Handler { return next.WithAttrs(attrs) })
+}
+
+func (h logHandler) WithGroup(name string) slog.Handler {
+	return h.with(func(next slog.Handler) slog.Handler { return next.WithGroup(name) })
+}
+
+func (h logHandler) with(step func(slog.Handler) slog.Handler) slog.Handler {
+	h.steps = append(slices.Clip(h.steps), step)
+	h.byCaller = &sync.Map{}
+
+	return h
+}
+
+// packageOf returns the package of the function at pc, such as
+// "app/handlers". It returns the name of this client when pc is unknown.
+func packageOf(pc uintptr) string {
+	if pc != 0 {
+		frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+		if pkg, _ := splitFunction(unescape(frame.Function)); pkg != "" {
+			return pkg
+		}
+	}
+
+	return scopeName
 }

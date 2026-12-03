@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/console"
 	"go.laravel.com/laraveltest"
@@ -63,7 +66,7 @@ func routes(route *routing.Router, _ *config.Config) {
 // newApp starts a Laravel application with Flare installed, sending to a
 // local stand-in for Flare. The returned function flushes the client and
 // returns what that server received.
-func newApp(t *testing.T, key string) (*laraveltest.Client, func() []sent) {
+func newApp(t *testing.T, key string, opts ...flare.Option) (*laraveltest.Client, func() []sent) {
 	t.Helper()
 
 	requests := make(chan sent, 100)
@@ -76,9 +79,12 @@ func newApp(t *testing.T, key string) (*laraveltest.Client, func() []sent) {
 	}))
 	t.Cleanup(server.Close)
 
-	pkg := New(flare.WithTraceSampleRate(1))
+	pkg := New(append([]flare.Option{flare.WithTraceSampleRate(1)}, opts...)...)
 	app := laraveltest.New(t, laravel.Options{
-		Routes:         laravel.Routes{Web: routes},
+		Routes: laravel.Routes{Web: routes},
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Web.Append(auth.Session[customer]{})
+		},
 		Jobs:           []any{failingJob{}},
 		Commands:       []laravel.Command{failingCommand{}},
 		Packages:       []laravel.Package{pkg},
@@ -195,10 +201,17 @@ func TestPackage_sendsLogs(t *testing.T) {
 		"flare.framework.name": "laravel-go",
 	})
 
+	// Laravel's own package logged the record, so that is its scope.
 	var record map[string]any
-	for _, r := range resource["scopeLogs"].([]any)[0].(map[string]any)["logRecords"].([]any) {
-		if r.(map[string]any)["body"].(map[string]any)["stringValue"] == "database is down" {
+	for _, scope := range resource["scopeLogs"].([]any) {
+		for _, r := range scope.(map[string]any)["logRecords"].([]any) {
+			if r.(map[string]any)["body"].(map[string]any)["stringValue"] != "database is down" {
+				continue
+			}
 			record = r.(map[string]any)
+			if name := scope.(map[string]any)["scope"].(map[string]any)["name"]; name != "go.laravel.com/web" {
+				t.Errorf("scope name = %v, want the package that logged", name)
+			}
 		}
 	}
 	if record == nil {
@@ -220,7 +233,7 @@ func TestPackage_reportsReturnedErrors(t *testing.T) {
 
 	report := find(t, all, "/v1/errors")
 	for key, want := range map[string]any{
-		"exceptionClass":     "*errors.errorString",
+		"exceptionClass":     "error",
 		"message":            "database is down",
 		"handled":            true,
 		"overriddenGrouping": "exception_message_and_class",
@@ -358,5 +371,105 @@ func TestPackage_Shutdown(t *testing.T) {
 	}
 	if err := New().Shutdown(ctx); err != nil {
 		t.Errorf("Shutdown before the application started: %v", err)
+	}
+}
+
+func TestPackage_showsWhereAnErrorWasReturned(t *testing.T) {
+	app, flush := newApp(t, "test-key")
+
+	app.Get("/fail").AssertStatus(http.StatusInternalServerError)
+
+	report := find(t, flush(), "/v1/errors")
+	stack, _ := report["stacktrace"].([]any)
+	if len(stack) != 1 {
+		t.Fatalf("got %d frames, want the one place Laravel logged", len(stack))
+	}
+	top, _ := stack[0].(map[string]any)
+	if file, _ := top["file"].(string); !strings.HasSuffix(file, "flarelaravel/flare_test.go") {
+		t.Errorf("file = %v, want the file of the handler", top["file"])
+	}
+	if top["isApplicationFrame"] != true {
+		t.Error("the frame is not an application frame")
+	}
+	if top["codeSnippet"] == nil {
+		t.Error("the frame has no code snippet")
+	}
+}
+
+func TestLocations(t *testing.T) {
+	var seen locations
+	logger := slog.New(&seen)
+
+	logger.Error("database is down", "location", "/app/web.go:12", "type", "*errors.errorString")
+	logger.Error("not an error line", "location", "/app/web.go:99")
+	logger.Info("database is down", "location", "/app/other.go:1", "type", "x")
+
+	if got := seen.take("database is down"); got != "/app/web.go:12" {
+		t.Errorf("take = %q, want the logged location", got)
+	}
+	if got := seen.take("database is down"); got != "" {
+		t.Errorf("second take = %q, want nothing", got)
+	}
+	if got := seen.take("not an error line"); got != "" {
+		t.Errorf("take = %q for a line that is not Laravel's error line", got)
+	}
+}
+
+// customer is the user model of the test application.
+type customer struct {
+	ID    int64
+	Name  string
+	Email string
+}
+
+func TestPackage_reportsTheLoggedInUser(t *testing.T) {
+	app, flush := newApp(t, "test-key", WithUser(func(user *customer) User {
+		return User{Email: user.Email, Name: user.Name, Attributes: map[string]any{"plan": "pro"}}
+	}))
+
+	app.ActingAs(&customer{ID: 7, Name: "Ada", Email: "ada@example.com"}).
+		Get("/fail").AssertStatus(http.StatusInternalServerError)
+
+	attributes := find(t, flush(), "/v1/errors")["attributes"].(map[string]any)
+	wantAttributes(t, attributes, map[string]any{
+		"user.id":        "7",
+		"user.email":     "ada@example.com",
+		"user.full_name": "Ada",
+	})
+	if plan := attributes["user.attributes"].(map[string]any)["plan"]; plan != "pro" {
+		t.Errorf("user.attributes.plan = %v, want pro", plan)
+	}
+}
+
+func TestPackage_reportsOnlyTheIDWithoutWithUser(t *testing.T) {
+	app, flush := newApp(t, "test-key")
+
+	app.ActingAs(&customer{ID: 7, Email: "ada@example.com"}).Get("/fail")
+
+	attributes := find(t, flush(), "/v1/errors")["attributes"].(map[string]any)
+	if attributes["user.id"] != "7" {
+		t.Errorf("user.id = %v, want 7", attributes["user.id"])
+	}
+	if _, ok := attributes["user.email"]; ok {
+		t.Error("user.email is sent without WithUser")
+	}
+}
+
+func TestPackage_reportsNoUserForGuests(t *testing.T) {
+	// The describe function is for another type than the one that logs in.
+	app, flush := newApp(t, "test-key", WithUser(func(*struct{ ID int64 }) User {
+		return User{Email: "wrong@example.com"}
+	}))
+
+	app.Get("/fail")
+	app.ActingAs(&customer{ID: 7}).Get("/fail")
+
+	for _, s := range flush() {
+		if s.path != "/v1/errors" {
+			continue
+		}
+		if _, ok := s.body["attributes"].(map[string]any)["user.email"]; ok {
+			t.Error("user.email is sent for a guest or for another user type")
+		}
 	}
 }

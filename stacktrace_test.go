@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -246,5 +247,70 @@ func TestReadSnippet_onlyReadsGoSourceFiles(t *testing.T) {
 		if readSnippet(file, 1) != nil {
 			t.Errorf("%s was read: %s", name, file)
 		}
+	}
+}
+
+func TestSkipFrames(t *testing.T) {
+	t.Parallel()
+
+	names := func(frames []runtime.Frame) []string {
+		var out []string
+		for _, f := range frames {
+			out = append(out, f.Function)
+		}
+
+		return out
+	}
+	stack := func(functions ...string) []runtime.Frame {
+		var out []runtime.Frame
+		for _, function := range functions {
+			out = append(out, runtime.Frame{Function: function})
+		}
+
+		return out
+	}
+
+	tests := []struct {
+		name   string
+		frames []runtime.Frame
+		want   []string
+	}{
+		{
+			"drops the hook and the framework",
+			stack("example.com/sdk.(*Package).report", "go.laravel.com/web.(*Kernel).report", "main.show", "go.laravel.com/web.serve"),
+			[]string{"main.show", "go.laravel.com/web.serve"},
+		},
+		{
+			"drops the standard library between skipped frames",
+			stack("go.laravel.com.call", "slices.Backward", "go.laravel.com.hooks", "net/http.serve"),
+			[]string{"net/http.serve"},
+		},
+		{
+			"keeps the stack when nothing would be left",
+			stack("go.laravel.com.call"),
+			[]string{"go.laravel.com.call"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := names(skipFrames(tt.frames, []string{"example.com/sdk.(*Package).report", "go.laravel.com"}))
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("skipFrames = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnescape(t *testing.T) {
+	t.Parallel()
+
+	if got := unescape("go%2elaravel%2ecom.(*Registrar).errors"); got != "go.laravel.com.(*Registrar).errors" {
+		t.Errorf("unescape = %q", got)
+	}
+	if got := unescape("main.run"); got != "main.run" {
+		t.Errorf("unescape = %q", got)
 	}
 }
