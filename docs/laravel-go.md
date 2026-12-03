@@ -1,0 +1,91 @@
+# Laravel Go
+
+The integration needs Go 1.27 or later.
+
+```sh
+go get github.com/spatie/flare-client-go/flarelaravel
+```
+
+Wrap the application's options in `main.go`:
+
+```go
+package main
+
+import (
+	laravel "go.laravel.com"
+
+	"github.com/spatie/flare-client-go/flarelaravel"
+
+	"app/bootstrap"
+)
+
+func main() {
+	laravel.Run(flarelaravel.Install(bootstrap.Options()))
+}
+```
+
+Add your key to `.env`:
+
+```ini
+FLARE_KEY=your-private-api-key
+```
+
+## What is sent
+
+- **Errors:** server errors, recovered panics, and failed commands, jobs, and scheduled tasks. Errors you report with `r.Report(err)` or `laravel.Report(ctx, err)` are included.
+- **Logs:** everything the application logs through `slog`, next to your existing log channels.
+- **Traces:** the spans Laravel creates for requests, queries, jobs, commands, cache, mail, and outgoing HTTP calls.
+
+## Configuration
+
+| Variable | Use | Default |
+|---|---|---|
+| `FLARE_KEY` | Private API key of the project. Without it nothing is sent. | empty |
+| `FLARE_TRACE_SAMPLE_RATE` | Share of traces to send, from 0 to 1. | `0.1` |
+| `FLARE_URL` | Base URL of the Flare ingestion API. | `https://ingress.flareapp.io` |
+
+The service name and stage come from `APP_NAME` and `APP_ENV`. To set other [options](getting-started.md#options) in code, pass them to `Install`:
+
+```go
+flarelaravel.Install(bootstrap.Options(), flare.WithLogLevel(slog.LevelWarn))
+```
+
+## Good to know
+
+- **`Install` replaces the trace exporter that the `OTEL_*` variables configure.**
+- **If your options already set a `TracerProvider`, `Install` keeps yours.** Traces then do not go to Flare. Errors and logs still do, but Laravel no longer shuts Flare down, so what is queued when the application stops is lost. See [Your own tracer provider](#your-own-tracer-provider).
+- **Credentials in URLs are redacted**, such as the `signature` of a signed URL. Pass `flare.WithCensoredClientIPs()` to `Install` to leave out the client's IP address.
+- **Errors that a handler returns have no useful stack trace.** Go errors carry none, so Flare groups these errors by type and message. Panics show the place of the panic.
+
+## Your own tracer provider
+
+Laravel only shuts down the tracer provider in its options. If that is not Flare's, create the package yourself and call `Shutdown` before the application exits.
+
+`laravel.Run` exits the process when a command fails, which skips deferred calls. So build and run the application yourself:
+
+```go
+func main() {
+	pkg := flarelaravel.New()
+
+	options := bootstrap.Options()
+	options.Packages = append(options.Packages, pkg)
+
+	app, err := laravel.New(options)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = app.Run(context.Background())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = pkg.Shutdown(ctx)
+	cancel()
+	_ = app.Close()
+
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Unlike `laravel.Run`, this example always exits with status 1 on failure.

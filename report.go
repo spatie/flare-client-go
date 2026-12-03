@@ -1,0 +1,198 @@
+package flare
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"time"
+	"unicode/utf8"
+
+	"github.com/spatie/flare-client-go/internal/scope"
+)
+
+const (
+	maxMessageSize   = 10_000
+	maxAttributeSize = 16_000
+	maxErrorChain    = 32
+	// Flare rejects larger reports.
+	maxReportSize = 500_000
+)
+
+// occurrence is what Report captures on the caller's goroutine. The worker
+// turns it into a report, so the slow parts stay off the caller's path.
+type occurrence struct {
+	class        string
+	message      string
+	chain        []string
+	seenAt       time.Time
+	trackingUUID string
+	pcs          []uintptr
+	stack        []byte
+	panicked     bool
+	grouping     Grouping
+	attributes   map[string]json.RawMessage
+}
+
+func newOccurrence(
+	ctx context.Context, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
+) *occurrence {
+	cfg := reportConfig{attributes: scope.Attributes(ctx)}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	return &occurrence{
+		class:        class,
+		message:      truncate(message, maxMessageSize),
+		chain:        chain,
+		seenAt:       time.Now(),
+		trackingUUID: newUUID(),
+		pcs:          pcs,
+		stack:        cfg.stack,
+		panicked:     panicked,
+		grouping:     cfg.grouping,
+		attributes:   encodeAttributes(cfg.attributes),
+	}
+}
+
+// report is the JSON body of POST /v1/errors.
+type report struct {
+	ExceptionClass string         `json:"exceptionClass"`
+	Message        string         `json:"message"`
+	SeenAtUnixNano int64          `json:"seenAtUnixNano"`
+	TrackingUUID   string         `json:"trackingUuid"`
+	Handled        bool           `json:"handled"`
+	Grouping       Grouping       `json:"overriddenGrouping,omitempty"`
+	Attributes     map[string]any `json:"attributes"`
+	Events         []struct{}     `json:"events"`
+	Stacktrace     []frame        `json:"stacktrace"`
+}
+
+func (c *Client) buildReport(o *occurrence) report {
+	attributes := maps.Clone(c.resource)
+	attributes["flare.entry_point.type"] = "cli"
+	attributes["flare.entry_point.value"] = filepath.Base(os.Args[0])
+	if len(o.chain) > 1 {
+		attributes["context.exception"] = map[string]any{"error_chain": o.chain}
+	}
+	for key, value := range o.attributes {
+		attributes[key] = value
+	}
+
+	frames := parseStack(o.stack)
+	if len(frames) == 0 {
+		frames = resolveFrames(o.pcs, o.panicked)
+	}
+
+	return report{
+		ExceptionClass: o.class,
+		Message:        o.message,
+		SeenAtUnixNano: o.seenAt.UnixNano(),
+		TrackingUUID:   o.trackingUUID,
+		Handled:        !o.panicked,
+		Grouping:       o.grouping,
+		Attributes:     attributes,
+		Events:         []struct{}{},
+		Stacktrace:     c.stacktrace(frames),
+	}
+}
+
+// ContextWithAttributes returns a context that carries attributes, such as
+// "user.id". Every error reported with that context gets them.
+func ContextWithAttributes(ctx context.Context, attributes map[string]any) context.Context {
+	attributes = maps.Clone(attributes)
+
+	return scope.With(ctx, func() map[string]any { return attributes })
+}
+
+// encodeAttributes turns the values into JSON on the caller's goroutine,
+// so the caller can change them after Report returns.
+func encodeAttributes(attributes map[string]any) map[string]json.RawMessage {
+	encoded := make(map[string]json.RawMessage, len(attributes))
+	for key, value := range attributes {
+		encoded[key] = encodeAttribute(value)
+	}
+
+	return encoded
+}
+
+// encodeAttribute never fails: a value that JSON cannot hold is sent as
+// text, and a value that is too large is cut.
+func encodeAttribute(value any) (raw json.RawMessage) {
+	defer func() {
+		if recover() != nil {
+			raw = encodeString(fmt.Sprintf("%T", value))
+		}
+	}()
+
+	raw, err := json.Marshal(value)
+	if err != nil {
+		raw = encodeString(truncate(fmt.Sprint(value), maxAttributeSize))
+	}
+	if len(raw) > maxAttributeSize {
+		text, isText := value.(string)
+		if !isText {
+			text = string(raw)
+		}
+		raw = encodeString(truncate(text, maxAttributeSize))
+	}
+
+	return raw
+}
+
+func encodeString(s string) json.RawMessage {
+	raw, _ := json.Marshal(s)
+
+	return raw
+}
+
+// truncate cuts s to at most size bytes, without splitting a character.
+func truncate(s string, size int) string {
+	if len(s) <= size {
+		return s
+	}
+	for size > 0 && !utf8.RuneStart(s[size]) {
+		size--
+	}
+
+	return s[:size] + "…"
+}
+
+// errorClass returns the type of err, looking past fmt.Errorf wrappers
+// because "*fmt.wrapError" says nothing about the error.
+func errorClass(err error) string {
+	class := fmt.Sprintf("%T", err)
+	for range maxErrorChain {
+		next := errors.Unwrap(err)
+		if class != "*fmt.wrapError" || next == nil {
+			break
+		}
+		err, class = next, fmt.Sprintf("%T", next)
+	}
+
+	return class
+}
+
+// errorChain returns the type of err and of the errors it wraps.
+func errorChain(err error) []string {
+	var chain []string
+	for ; err != nil && len(chain) < maxErrorChain; err = errors.Unwrap(err) {
+		chain = append(chain, fmt.Sprintf("%T", err))
+	}
+
+	return chain
+}
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}

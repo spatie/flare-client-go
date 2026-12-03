@@ -1,0 +1,14 @@
+.agents/skills
+.claude/skills
+agent/skills
+skills-lock.json
+
+*.test
+*.out
+coverage.html
+go.work
+go.work.sum
+.idea/
+.vscode/
+.DS_Store
+.env

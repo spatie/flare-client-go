@@ -1,0 +1,273 @@
+package flare
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+)
+
+const (
+	queueSize          = 100
+	recoverFlushWindow = 2 * time.Second
+)
+
+// Client sends errors, logs, and traces to Flare. Create one with [New] and
+// call [Client.Shutdown] before the application exits.
+type Client struct {
+	cfg      config
+	resource map[string]any
+
+	queue chan queued
+	// closing is closed when the client stops accepting reports. It is
+	// closed from the start for a client without a key.
+	closing   chan struct{}
+	closeOnce sync.Once
+	// done is closed when the worker has stopped.
+	done   chan struct{}
+	cancel context.CancelFunc
+
+	otelMu         sync.Mutex
+	tracerProvider *sdktrace.TracerProvider
+	loggerProvider *sdklog.LoggerProvider
+}
+
+// queued is either an occurrence to send or a flush marker.
+type queued struct {
+	occurrence *occurrence
+	flushed    chan<- struct{}
+}
+
+// New creates a client for the project with the given API key. A client with
+// an empty key is disabled: it accepts every call and sends nothing.
+func New(key string, opts ...Option) (*Client, error) {
+	cfg := defaultConfig(key)
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
+	// A failing error handler must never take the application down.
+	handle := cfg.onError
+	cfg.onError = func(err error) {
+		defer func() { _ = recover() }()
+		handle(err)
+	}
+
+	c := &Client{
+		cfg:      cfg,
+		resource: resourceAttributes(cfg),
+		queue:    make(chan queued, queueSize),
+		closing:  make(chan struct{}),
+		done:     make(chan struct{}),
+		cancel:   func() {},
+	}
+	if key == "" {
+		c.closeOnce.Do(func() { close(c.closing) })
+		close(c.done)
+
+		return c, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancel = cancel
+	go c.work(ctx)
+
+	return c, nil
+}
+
+// Report sends err to Flare as a handled error. It does not block: the
+// report is sent in the background. A nil err is ignored.
+//
+// When ctx carries a sampled span, the error is linked to its trace.
+func (c *Client) Report(ctx context.Context, err error, opts ...ReportOption) {
+	if err == nil || !c.enabled() {
+		return
+	}
+	defer c.guard("reporting an error")
+
+	o := newOccurrence(ctx, errorClass(err), err.Error(), errorChain(err), callers(1), false, opts)
+	recordOnSpan(ctx, o)
+	c.enqueue(o)
+}
+
+// ReportPanic sends a recovered panic value to Flare as an unhandled error.
+// Call it from the deferred function that recovered the panic, so the stack
+// trace still points to where the panic happened.
+func (c *Client) ReportPanic(ctx context.Context, recovered any, opts ...ReportOption) {
+	if recovered == nil || !c.enabled() {
+		return
+	}
+	defer c.guard("reporting a panic")
+
+	class, message := "panic", fmt.Sprint(recovered)
+	var chain []string
+	if err, ok := recovered.(error); ok {
+		class, chain = errorClass(err), errorChain(err)
+	}
+
+	o := newOccurrence(ctx, class, message, chain, callers(1), true, opts)
+	recordOnSpan(ctx, o)
+	c.enqueue(o)
+}
+
+// Recover reports a panic to Flare, waits up to two seconds for it to be
+// sent, and panics again. It must be deferred directly:
+//
+//	defer client.Recover(ctx)
+func (c *Client) Recover(ctx context.Context) {
+	recovered := recover()
+	if recovered == nil {
+		return
+	}
+	c.ReportPanic(ctx, recovered)
+
+	// The panic may come from a cancelled request, and ctx may be nil.
+	parent := context.Background() //nolint:contextcheck // only kept when ctx is nil
+	if ctx != nil {
+		parent = context.WithoutCancel(ctx)
+	}
+
+	flushCtx, cancel := context.WithTimeout(parent, recoverFlushWindow)
+	if err := c.Flush(flushCtx); err != nil {
+		c.cfg.onError(fmt.Errorf("flare: flushing after a panic: %w", err))
+	}
+	cancel()
+
+	panic(recovered)
+}
+
+// Flush waits until every error, log, and span recorded so far is sent, or
+// until ctx is done.
+func (c *Client) Flush(ctx context.Context) error {
+	return errors.Join(c.flushReports(ctx), c.flushOTel(ctx))
+}
+
+func (c *Client) flushReports(ctx context.Context) error {
+	if !c.enabled() {
+		return nil
+	}
+
+	flushed := make(chan struct{})
+
+	select {
+	case c.queue <- queued{flushed: flushed}:
+	case <-c.closing:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+
+	select {
+	case <-flushed:
+		return nil
+	case <-c.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Shutdown sends what is still queued and stops the client. It waits until
+// that is done or until ctx is done, so pass a context with a deadline.
+// When ctx is done first, the rest is dropped. Calls after Shutdown do
+// nothing.
+func (c *Client) Shutdown(ctx context.Context) error {
+	c.closeOnce.Do(func() { close(c.closing) })
+	defer c.cancel()
+
+	var err error
+	select {
+	case <-c.done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	return errors.Join(err, c.shutdownOTel(ctx))
+}
+
+// CensorsClientIPs reports whether [WithCensoredClientIPs] is set. The
+// integrations use it.
+func (c *Client) CensorsClientIPs() bool {
+	return c.cfg.censorIPs
+}
+
+// enabled reports whether the client still accepts data.
+func (c *Client) enabled() bool {
+	select {
+	case <-c.closing:
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *Client) enqueue(o *occurrence) {
+	select {
+	case c.queue <- queued{occurrence: o}:
+	default:
+		c.cfg.onError(ErrQueueFull)
+	}
+}
+
+// guard keeps a panic inside the client from reaching the application.
+func (c *Client) guard(doing string) {
+	if recovered := recover(); recovered != nil {
+		c.cfg.onError(fmt.Errorf("flare: panic while %s: %v", doing, recovered))
+	}
+}
+
+func (c *Client) work(ctx context.Context) {
+	defer close(c.done)
+
+	dropped := 0
+	defer func() {
+		if dropped > 0 {
+			c.cfg.onError(fmt.Errorf("flare: %d reports dropped at shutdown", dropped))
+		}
+	}()
+
+	for {
+		select {
+		case item := <-c.queue:
+			dropped += c.handle(ctx, item)
+		case <-c.closing:
+			// Send what is still queued, then stop.
+			for {
+				select {
+				case item := <-c.queue:
+					dropped += c.handle(ctx, item)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+// handle sends one queued item. It returns 1 when it dropped a report
+// because Shutdown ran out of time.
+func (c *Client) handle(ctx context.Context, item queued) int {
+	if item.flushed != nil {
+		close(item.flushed)
+
+		return 0
+	}
+	if ctx.Err() != nil {
+		return 1
+	}
+
+	defer c.guard("sending a report")
+
+	if err := c.send(ctx, c.buildReport(item.occurrence)); err != nil {
+		c.cfg.onError(err)
+	}
+
+	return 0
+}
