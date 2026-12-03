@@ -6,7 +6,7 @@ Go client for Flare (flareapp.io): errors, logs, and traces.
 
 - `/` — package `flare`: client, error reports, OpenTelemetry trace and log setup.
 - `/flarehttp` — `net/http` middleware. Same module as the root.
-- `/flarelaravel` — Laravel Go integration. Separate Go module, needs Go 1.27.
+- `/flarelaravel` — Laravel Go integration. Separate Go module, needs Go 1.27. It requires a released version of the root module. To try it with local root changes, run `go work init . ./flarelaravel` (`go.work` is ignored by git). Its tags are `flarelaravel/vX.Y.Z`.
 - `/docs` — user documentation. The README links to it.
 - `/playgrounds` — small apps to try the client by hand. Each is its own Go module.
 
