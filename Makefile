@@ -1,4 +1,4 @@
-MODULES := . flarelaravel
+MODULES := . flarelaravel playgrounds/http playgrounds/laravel
 
 .PHONY: test lint lint-fix fmt tidy
 
