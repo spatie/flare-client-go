@@ -4,7 +4,7 @@
 
 - **Errors** go to Flare's ingestion API, with stack traces and code snippets.
 - **Logs and traces** use [OpenTelemetry](https://opentelemetry.io) and are sent as OTLP.
-- Errors and logs are linked to the trace they happened in, when that trace is sampled.
+- Errors and logs are linked to the trace they happened in, when that trace is sampled. An error only links to a trace that the client's own `TracerProvider` sends.
 
 ## Requirements
 

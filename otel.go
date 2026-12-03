@@ -223,6 +223,23 @@ func recordOnSpan(ctx context.Context, o *occurrence) {
 	}
 }
 
+// linkToTrace gives the report the trace and span of ctx. The tracer also
+// creates IDs for traces it drops, and a span can come from another tracer
+// provider, so the trace only counts as sampled when this client exports it.
+func (c *Client) linkToTrace(ctx context.Context, o *occurrence) {
+	span := trace.SpanFromContext(ctx)
+	sc := span.SpanContext()
+	if !sc.IsValid() {
+		return
+	}
+
+	tracers, _ := c.providers()
+
+	o.traceID = sc.TraceID().String()
+	o.spanID = sc.SpanID().String()
+	o.traceSampled = sc.IsSampled() && span.TracerProvider() == tracers
+}
+
 // spanExporter passes failed exports to the client's error handler instead
 // of OpenTelemetry's global one.
 type spanExporter struct {

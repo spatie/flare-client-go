@@ -38,6 +38,9 @@ type occurrence struct {
 	panicked     bool
 	grouping     Grouping
 	attributes   map[string]json.RawMessage
+	traceID      string
+	spanID       string
+	traceSampled bool
 }
 
 func newOccurrence(
@@ -77,6 +80,9 @@ type report struct {
 	Attributes     map[string]any `json:"attributes"`
 	Events         []struct{}     `json:"events"`
 	Stacktrace     []frame        `json:"stacktrace"`
+	TraceID        string         `json:"traceId,omitempty"`
+	SpanID         string         `json:"spanId,omitempty"`
+	TraceSampled   *bool          `json:"traceSampled,omitempty"`
 }
 
 func (c *Client) buildReport(o *occurrence) report {
@@ -96,7 +102,7 @@ func (c *Client) buildReport(o *occurrence) report {
 	}
 	frames = skipFrames(frames, o.skipped)
 
-	return report{
+	r := report{
 		ExceptionClass: o.class,
 		Message:        o.message,
 		SeenAtUnixNano: o.seenAt.UnixNano(),
@@ -107,6 +113,11 @@ func (c *Client) buildReport(o *occurrence) report {
 		Events:         []struct{}{},
 		Stacktrace:     c.stacktrace(frames),
 	}
+	if o.traceID != "" {
+		r.TraceID, r.SpanID, r.TraceSampled = o.traceID, o.spanID, &o.traceSampled
+	}
+
+	return r
 }
 
 // ContextWithAttributes returns a context that carries attributes, such as
