@@ -31,7 +31,12 @@ import (
 	flare "github.com/spatie/flare-client-go"
 )
 
-const frameworkModule = "go.laravel.com"
+const (
+	frameworkModule = "go.laravel.com"
+	// hookFrame is the report hook itself, which is never where an error
+	// happened.
+	hookFrame = "github.com/spatie/flare-client-go/flarelaravel.(*Package).report"
+)
 
 // Install returns options with Flare installed: the package is added, and
 // traces go to Flare instead of the exporter that the OTEL_* variables
@@ -168,7 +173,10 @@ func (p *Package) report(ctx context.Context, err error) {
 
 	// A returned error has no stack of its own, and the stack of this hook
 	// is the same for every error. So Flare must not group by stack.
-	client.Report(ctx, err, append(opts, flare.WithGrouping(flare.GroupByMessageAndClass))...)
+	client.Report(ctx, err, append(opts,
+		flare.WithGrouping(flare.GroupByMessageAndClass),
+		flare.WithSkippedFrames(hookFrame, frameworkModule),
+	)...)
 }
 
 func parseRate(value string) (float64, error) {

@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -68,6 +70,7 @@ func resolveFrames(pcs []uintptr, panicked bool) []runtime.Frame {
 		iter := runtime.CallersFrames(pcs)
 		for {
 			f, more := iter.Next()
+			f.Function = unescape(f.Function)
 			frames = append(frames, f)
 			if !more {
 				break
@@ -108,7 +111,7 @@ func parseStack(stack []byte) []runtime.Frame {
 			}
 		}
 
-		frames = append(frames, runtime.Frame{Function: function, File: file, Line: lineNumber})
+		frames = append(frames, runtime.Frame{Function: unescape(function), File: file, Line: lineNumber})
 		i++
 	}
 
@@ -161,6 +164,53 @@ func trimPanic(frames []runtime.Frame) []runtime.Frame {
 	}
 
 	return frames
+}
+
+// skipFrames drops the leading frames whose function starts with one of
+// the prefixes. It keeps the stack as it is when nothing would be left.
+func skipFrames(frames []runtime.Frame, prefixes []string) []runtime.Frame {
+	if len(prefixes) == 0 {
+		return frames
+	}
+
+	// Standard library frames between skipped frames go too, such as the
+	// iterator a framework uses to call its hooks.
+	keep := 0
+	for i, f := range frames {
+		skipped := slices.ContainsFunc(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(f.Function, prefix)
+		})
+		if skipped {
+			keep = i + 1
+		} else if !isStandardLibrary(f.Function) {
+			break
+		}
+	}
+	if keep == len(frames) {
+		return frames
+	}
+
+	return frames[keep:]
+}
+
+func isStandardLibrary(function string) bool {
+	pkg, _ := splitFunction(function)
+	first, _, _ := strings.Cut(pkg, "/")
+
+	return pkg != "main" && !strings.Contains(first, ".")
+}
+
+// unescape undoes the escaping of dots in function names: the runtime
+// writes the package go.laravel.com as "go%2elaravel%2ecom".
+func unescape(function string) string {
+	if !strings.Contains(function, "%") {
+		return function
+	}
+	if plain, err := url.PathUnescape(function); err == nil {
+		return plain
+	}
+
+	return function
 }
 
 // splitFunction splits a function name from the runtime, such as

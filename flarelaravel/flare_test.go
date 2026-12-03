@@ -195,10 +195,17 @@ func TestPackage_sendsLogs(t *testing.T) {
 		"flare.framework.name": "laravel-go",
 	})
 
+	// Laravel's own package logged the record, so that is its scope.
 	var record map[string]any
-	for _, r := range resource["scopeLogs"].([]any)[0].(map[string]any)["logRecords"].([]any) {
-		if r.(map[string]any)["body"].(map[string]any)["stringValue"] == "database is down" {
+	for _, scope := range resource["scopeLogs"].([]any) {
+		for _, r := range scope.(map[string]any)["logRecords"].([]any) {
+			if r.(map[string]any)["body"].(map[string]any)["stringValue"] != "database is down" {
+				continue
+			}
 			record = r.(map[string]any)
+			if name := scope.(map[string]any)["scope"].(map[string]any)["name"]; name != "go.laravel.com/web" {
+				t.Errorf("scope name = %v, want the package that logged", name)
+			}
 		}
 	}
 	if record == nil {

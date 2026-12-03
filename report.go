@@ -33,6 +33,7 @@ type occurrence struct {
 	trackingUUID string
 	pcs          []uintptr
 	stack        []byte
+	skipped      []string
 	panicked     bool
 	grouping     Grouping
 	attributes   map[string]json.RawMessage
@@ -54,6 +55,7 @@ func newOccurrence(
 		trackingUUID: newUUID(),
 		pcs:          pcs,
 		stack:        cfg.stack,
+		skipped:      cfg.skipped,
 		panicked:     panicked,
 		grouping:     cfg.grouping,
 		attributes:   encodeAttributes(cfg.attributes),
@@ -88,6 +90,7 @@ func (c *Client) buildReport(o *occurrence) report {
 	if len(frames) == 0 {
 		frames = resolveFrames(o.pcs, o.panicked)
 	}
+	frames = skipFrames(frames, o.skipped)
 
 	return report{
 		ExceptionClass: o.class,

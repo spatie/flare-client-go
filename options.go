@@ -181,6 +181,7 @@ type reportConfig struct {
 	attributes map[string]any
 	grouping   Grouping
 	stack      []byte
+	skipped    []string
 }
 
 // ReportOption customizes a single error report.
@@ -199,6 +200,14 @@ func WithAttribute(key string, value any) ReportOption {
 // WithGrouping overrides how Flare groups this error.
 func WithGrouping(grouping Grouping) ReportOption {
 	return func(c *reportConfig) { c.grouping = grouping }
+}
+
+// WithSkippedFrames drops the frames at the top of the stack trace whose
+// function name starts with one of the prefixes, such as "go.laravel.com".
+// Use it when you report errors from a hook, so the stack trace starts at
+// the code that called the framework and not at the framework itself.
+func WithSkippedFrames(prefixes ...string) ReportOption {
+	return func(c *reportConfig) { c.skipped = append(c.skipped, prefixes...) }
 }
 
 // WithStackTrace sets the stack trace of the report, in the format of
