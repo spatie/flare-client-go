@@ -16,3 +16,7 @@ Go client for Flare (flareapp.io): errors, logs, and traces.
 - `make lint` — golangci-lint for all modules
 - `make fmt` — format
 - `make tidy` — `go mod tidy` for all modules
+
+## Releasing
+
+Follow `RELEASING.md` step by step. A pushed tag is permanent, so ask before each tag push.
