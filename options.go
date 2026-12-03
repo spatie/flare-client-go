@@ -1,6 +1,7 @@
 package flare
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -33,6 +35,7 @@ type config struct {
 	trustRemote    bool
 	censorIPs      bool
 	spanProcessors []sdktrace.SpanProcessor
+	resolvers      []func(context.Context) map[string]any
 	logLevel       slog.Leveler
 	onError        func(error)
 }
@@ -75,6 +78,9 @@ func (c config) validate() error {
 	}
 	if c.onError == nil {
 		return errors.New("flare: error handler is nil")
+	}
+	if slices.ContainsFunc(c.resolvers, func(resolve func(context.Context) map[string]any) bool { return resolve == nil }) {
+		return errors.New("flare: context attributes function is nil")
 	}
 
 	return nil
@@ -144,6 +150,14 @@ func WithCensoredClientIPs() Option {
 	return func(c *config) { c.censorIPs = true }
 }
 
+// WithContextAttributes adds attributes to each reported error. The client
+// calls resolve with the context of the report, so resolve can read what the
+// context carries, such as the logged-in user. Attributes from
+// [ContextWithAttributes] and [WithAttribute] win over these.
+func WithContextAttributes(resolve func(ctx context.Context) map[string]any) Option {
+	return func(c *config) { c.resolvers = append(c.resolvers, resolve) }
+}
+
 // WithSpanProcessor adds an OpenTelemetry span processor to the client's
 // tracer provider. Use it to change or watch spans before they are sent.
 func WithSpanProcessor(processor sdktrace.SpanProcessor) Option {
@@ -181,6 +195,8 @@ type reportConfig struct {
 	attributes map[string]any
 	grouping   Grouping
 	stack      []byte
+	class      string
+	skipped    []string
 }
 
 // ReportOption customizes a single error report.
@@ -199,6 +215,21 @@ func WithAttribute(key string, value any) ReportOption {
 // WithGrouping overrides how Flare groups this error.
 func WithGrouping(grouping Grouping) ReportOption {
 	return func(c *reportConfig) { c.grouping = grouping }
+}
+
+// WithClass sets the name Flare shows for the error, such as
+// "PaymentFailed". By default that is the type of the error, or "error"
+// for errors made with errors.New and fmt.Errorf, whose type says nothing.
+func WithClass(name string) ReportOption {
+	return func(c *reportConfig) { c.class = name }
+}
+
+// WithSkippedFrames drops the frames at the top of the stack trace whose
+// function name starts with one of the prefixes, such as "go.laravel.com".
+// Use it when you report errors from a hook, so the stack trace starts at
+// the code that called the framework and not at the framework itself.
+func WithSkippedFrames(prefixes ...string) ReportOption {
+	return func(c *reportConfig) { c.skipped = append(c.skipped, prefixes...) }
 }
 
 // WithStackTrace sets the stack trace of the report, in the format of

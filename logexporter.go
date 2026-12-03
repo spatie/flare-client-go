@@ -25,11 +25,13 @@ func (e logExporter) Export(ctx context.Context, records []sdklog.Record) error 
 	}
 
 	body, err := json.Marshal(newLogsPayload(records))
-	if err == nil {
-		err = e.client.post(ctx, "/v1/logs", body)
-	}
 	if err != nil {
-		e.client.cfg.onError(fmt.Errorf("flare: sending logs: %w", err))
+		e.client.cfg.onError(fmt.Errorf("flare: encoding logs: %w", err))
+
+		return nil
+	}
+	if err := e.client.post(ctx, "/v1/logs", body); err != nil {
+		e.client.cfg.onError(err)
 	}
 
 	return nil

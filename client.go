@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
+	"github.com/spatie/flare-client-go/internal/scope"
 )
 
 const (
@@ -92,7 +95,7 @@ func (c *Client) Report(ctx context.Context, err error, opts ...ReportOption) {
 	}
 	defer c.guard("reporting an error")
 
-	o := newOccurrence(ctx, errorClass(err), err.Error(), errorChain(err), callers(1), false, opts)
+	o := newOccurrence(c.attributes(ctx), errorClass(err), err.Error(), errorChain(err), callers(1), false, opts)
 	recordOnSpan(ctx, o)
 	c.enqueue(o)
 }
@@ -112,7 +115,7 @@ func (c *Client) ReportPanic(ctx context.Context, recovered any, opts ...ReportO
 		class, chain = errorClass(err), errorChain(err)
 	}
 
-	o := newOccurrence(ctx, class, message, chain, callers(1), true, opts)
+	o := newOccurrence(c.attributes(ctx), class, message, chain, callers(1), true, opts)
 	recordOnSpan(ctx, o)
 	c.enqueue(o)
 }
@@ -217,6 +220,24 @@ func (c *Client) enqueue(o *occurrence) {
 }
 
 // guard keeps a panic inside the client from reaching the application.
+// attributes returns the attributes that ctx gives a report.
+func (c *Client) attributes(ctx context.Context) map[string]any {
+	attrs := map[string]any{}
+	for _, resolve := range c.cfg.resolvers {
+		maps.Copy(attrs, c.resolve(ctx, resolve))
+	}
+	maps.Copy(attrs, scope.Attributes(ctx))
+
+	return attrs
+}
+
+// resolve keeps a panic in the application's function away from the report.
+func (c *Client) resolve(ctx context.Context, resolve func(context.Context) map[string]any) map[string]any {
+	defer c.guard("reading context attributes")
+
+	return resolve(ctx)
+}
+
 func (c *Client) guard(doing string) {
 	if recovered := recover(); recovered != nil {
 		c.cfg.onError(fmt.Errorf("flare: panic while %s: %v", doing, recovered))

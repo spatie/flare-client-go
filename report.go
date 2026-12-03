@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -33,17 +34,21 @@ type occurrence struct {
 	trackingUUID string
 	pcs          []uintptr
 	stack        []byte
+	skipped      []string
 	panicked     bool
 	grouping     Grouping
 	attributes   map[string]json.RawMessage
 }
 
 func newOccurrence(
-	ctx context.Context, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
+	attributes map[string]any, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
 ) *occurrence {
-	cfg := reportConfig{attributes: scope.Attributes(ctx)}
+	cfg := reportConfig{attributes: attributes}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if cfg.class != "" {
+		class = cfg.class
 	}
 
 	return &occurrence{
@@ -54,6 +59,7 @@ func newOccurrence(
 		trackingUUID: newUUID(),
 		pcs:          pcs,
 		stack:        cfg.stack,
+		skipped:      cfg.skipped,
 		panicked:     panicked,
 		grouping:     cfg.grouping,
 		attributes:   encodeAttributes(cfg.attributes),
@@ -88,6 +94,7 @@ func (c *Client) buildReport(o *occurrence) report {
 	if len(frames) == 0 {
 		frames = resolveFrames(o.pcs, o.panicked)
 	}
+	frames = skipFrames(frames, o.skipped)
 
 	return report{
 		ExceptionClass: o.class,
@@ -163,19 +170,26 @@ func truncate(s string, size int) string {
 	return s[:size] + "…"
 }
 
-// errorClass returns the type of err, looking past fmt.Errorf wrappers
-// because "*fmt.wrapError" says nothing about the error.
+// genericClass is the class of an error whose type says nothing about it.
+const genericClass = "error"
+
+// genericTypes are what errors.New, fmt.Errorf and errors.Join return.
+var genericTypes = []string{"*errors.errorString", "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError"}
+
+// errorClass returns the first type in the chain of err that says
+// something about the error, such as "*fs.PathError".
 func errorClass(err error) string {
-	class := fmt.Sprintf("%T", err)
 	for range maxErrorChain {
-		next := errors.Unwrap(err)
-		if class != "*fmt.wrapError" || next == nil {
+		if err == nil {
 			break
 		}
-		err, class = next, fmt.Sprintf("%T", next)
+		if class := fmt.Sprintf("%T", err); !slices.Contains(genericTypes, class) {
+			return class
+		}
+		err = errors.Unwrap(err)
 	}
 
-	return class
+	return genericClass
 }
 
 // errorChain returns the type of err and of the errors it wraps.

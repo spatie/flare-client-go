@@ -12,3 +12,6 @@ go.work.sum
 .vscode/
 .DS_Store
 .env
+
+/playgrounds/http/playground-http
+/playgrounds/laravel/playground-laravel
