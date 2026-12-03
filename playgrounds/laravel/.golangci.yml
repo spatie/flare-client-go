@@ -1,0 +1,8 @@
+# The Laravel installer made most of this code, so only the standard linters run.
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard

@@ -27,18 +27,25 @@ Set `FLARE_URL` to send to another address than Flare's, such as `https://flarea
 
 ## Laravel Go
 
-A small Laravel Go app with `flarelaravel.Install`. It needs Go 1.27 and has no database: jobs run inside the request.
+A Laravel Go app made with the Laravel installer (`laravel new example-app --go`), with `flarelaravel.Install` added in `main.go`. The demo routes are in `handlers/demo`.
+
+It needs Go 1.27, Node.js and PostgreSQL.
 
 ```sh
 cd playgrounds/laravel
 cp .env.example .env
 go run . key:generate
+createdb flare_playground
+go run . migrate
+npm install
+npm run build
 ```
 
-Set `FLARE_KEY` in `.env`, then start the server:
+Set `FLARE_KEY` and, if needed, `DATABASE_URL` in `.env`. Then start the server and a queue worker, each in its own terminal:
 
 ```sh
 go run . serve
+go run . queue:work
 ```
 
 The app listens on http://localhost:8000.
@@ -51,6 +58,8 @@ Set `FLARE_URL` in `.env` to send to another address than Flare's, such as `http
 | `/report` | An error reported with `r.Report`, without failing the request. |
 | `/panic` | A panic that Laravel recovers. |
 | `/log` | Two log records, linked to the trace of the request. |
-| `/job` | A queued job. It fails when the order number is odd. |
+| `/job` | A queued job. The worker fails it when the order number is odd. |
 | `/users/7` | A route with a parameter. |
 | `go run . shop:daily-report` | A command that fails. |
+
+The installer's own files are unchanged, apart from `main.go`, `routes/web.go`, `jobs/jobs.go`, `commands/commands.go`, `go.mod` and `.env.example`. The playground has its own `.golangci.yml`, because the generated code does not follow this repository's lint rules.
