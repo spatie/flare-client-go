@@ -1,5 +1,9 @@
 package jobs
 
 var All = []any{
-	SendConfirmation{},
+	RefreshTopProducts{},
+	ResizeImage{},
+	SendNewsletter{},
+	SendOrderConfirmation{},
+	SyncInventory{},
 }
