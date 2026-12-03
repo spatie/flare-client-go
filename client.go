@@ -88,7 +88,9 @@ func New(key string, opts ...Option) (*Client, error) {
 // Report sends err to Flare as a handled error. It does not block: the
 // report is sent in the background. A nil err is ignored.
 //
-// When ctx carries a sampled span, the error is linked to its trace.
+// When ctx carries a span, the report gets its trace and span ID. Flare
+// links the error to the trace when that span comes from
+// [Client.TracerProvider] and is sampled.
 func (c *Client) Report(ctx context.Context, err error, opts ...ReportOption) {
 	if err == nil || !c.enabled() {
 		return
@@ -97,6 +99,7 @@ func (c *Client) Report(ctx context.Context, err error, opts ...ReportOption) {
 
 	o := newOccurrence(c.attributes(ctx), errorClass(err), err.Error(), errorChain(err), callers(1), false, opts)
 	recordOnSpan(ctx, o)
+	c.linkToTrace(ctx, o)
 	c.enqueue(o)
 }
 
@@ -117,6 +120,7 @@ func (c *Client) ReportPanic(ctx context.Context, recovered any, opts ...ReportO
 
 	o := newOccurrence(c.attributes(ctx), class, message, chain, callers(1), true, opts)
 	recordOnSpan(ctx, o)
+	c.linkToTrace(ctx, o)
 	c.enqueue(o)
 }
 

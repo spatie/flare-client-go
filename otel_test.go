@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -290,4 +291,102 @@ func TestClient_TracerProvider_remoteParent(t *testing.T) {
 			t.Fatalf("got %d requests, want the span of the trusted trace", len(requests))
 		}
 	})
+}
+
+func TestClient_Report_linksToTheTrace(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		rate        float64
+		ctx         func(client *Client) context.Context
+		wantLinks   bool
+		wantSampled bool
+	}{
+		{
+			name: "a sampled span of the client",
+			rate: 1,
+			ctx: func(client *Client) context.Context {
+				ctx, _ := client.TracerProvider().Tracer("test").Start(context.Background(), "job")
+
+				return ctx
+			},
+			wantLinks:   true,
+			wantSampled: true,
+		},
+		{
+			name: "an unsampled span of the client",
+			rate: 0,
+			ctx: func(client *Client) context.Context {
+				ctx, _ := client.TracerProvider().Tracer("test").Start(context.Background(), "job")
+
+				return ctx
+			},
+			wantLinks: true,
+		},
+		{
+			name: "a remote parent without a span of the client",
+			rate: 1,
+			ctx: func(client *Client) context.Context {
+				client.TracerProvider()
+
+				return remoteParent()
+			},
+			wantLinks: true,
+		},
+		{
+			name: "a sampled span of another tracer provider",
+			rate: 1,
+			ctx: func(client *Client) context.Context {
+				client.TracerProvider()
+				ctx, _ := sdktrace.NewTracerProvider().Tracer("test").Start(context.Background(), "job")
+
+				return ctx
+			},
+			wantLinks: true,
+		},
+		{
+			name: "a context without a span",
+			rate: 1,
+			ctx:  func(*Client) context.Context { return context.Background() },
+		},
+		{
+			name: "a nil context",
+			rate: 1,
+			ctx:  func(*Client) context.Context { return nil },
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			client, requests := newTestClient(t, http.StatusCreated, WithTraceSampleRate(test.rate))
+			ctx := test.ctx(client)
+			client.Report(ctx, errors.New("boom"))
+			flush(t, client)
+
+			report := find(t, drain(requests), "/v1/errors")
+			if !test.wantLinks {
+				for _, key := range []string{"traceId", "spanId", "traceSampled"} {
+					if value, sent := report[key]; sent {
+						t.Errorf("%s = %v, want it left out", key, value)
+					}
+				}
+
+				return
+			}
+
+			sc := trace.SpanContextFromContext(ctx)
+			for key, want := range map[string]any{
+				"traceId":      sc.TraceID().String(),
+				"spanId":       sc.SpanID().String(),
+				"traceSampled": test.wantSampled,
+			} {
+				if report[key] != want {
+					t.Errorf("%s = %v, want %v", key, report[key], want)
+				}
+			}
+		})
+	}
 }
