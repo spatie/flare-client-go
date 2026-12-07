@@ -261,6 +261,14 @@ func TestPackage_reportsReturnedErrors(t *testing.T) {
 	if !linked {
 		t.Error("the request span has no exception event with the report's tracking UUID")
 	}
+	for _, key := range []string{"traceId", "spanId"} {
+		if report[key] != span[key] {
+			t.Errorf("report %s = %v, want the request span's %v", key, report[key], span[key])
+		}
+	}
+	if report["traceSampled"] != true {
+		t.Errorf("traceSampled = %v, want true", report["traceSampled"])
+	}
 }
 
 func TestPackage_reportsPanics(t *testing.T) {
