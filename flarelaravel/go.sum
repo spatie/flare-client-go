@@ -51,8 +51,8 @@ github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec/go.mod h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo=
 github.com/rs/cors v1.11.1 h1:eU3gRzXLRK57F5rKMGMZURNdIG4EoAmX8k94r9wXWHA=
 github.com/rs/cors v1.11.1/go.mod h1:XyqrcTp5zjWr1wsJ8PIRZssZ8b/WMcMf71DJnit4EMU=
-github.com/spatie/flare-client-go v0.1.0 h1:kiRw+Z04VDmhm0ntLkMRn66LRjd1o0bERBOW3DkPzao=
-github.com/spatie/flare-client-go v0.1.0/go.mod h1:lO6GqzVv+qd+4hTG99fBbovUJf6HZTv/CRhEnwaIFCA=
+github.com/spatie/flare-client-go v0.1.1 h1:DnJm1otLFLxcapUyV/uD01lGZA2qHO2RuFx35lJRXNA=
+github.com/spatie/flare-client-go v0.1.1/go.mod h1:lO6GqzVv+qd+4hTG99fBbovUJf6HZTv/CRhEnwaIFCA=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/zeebo/xxh3 v1.1.0 h1:s7DLGDK45Dyfg7++yxI0khrfwq9661w9EN78eP/UZVs=
