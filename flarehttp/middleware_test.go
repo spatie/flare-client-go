@@ -203,6 +203,34 @@ func TestMiddleware_linksReportedErrorsToTheRequest(t *testing.T) {
 	if event["name"] != "exception" {
 		t.Errorf("span event = %v, want the reported error", event["name"])
 	}
+	for _, key := range []string{"traceId", "spanId"} {
+		if report[key] != got[key] {
+			t.Errorf("report %s = %v, want the request span's %v", key, report[key], got[key])
+		}
+	}
+	if report["traceSampled"] != true {
+		t.Errorf("traceSampled = %v, want true", report["traceSampled"])
+	}
+}
+
+func TestMiddleware_reportsUnsampledTraces(t *testing.T) {
+	t.Parallel()
+
+	client, flush := newClient(t, flare.WithTraceSampleRate(0))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://shop.test/orders", nil)
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	serve(client, "POST /orders", func(_ http.ResponseWriter, r *http.Request) {
+		client.Report(r.Context(), errors.New("payment failed"))
+	}, req)
+
+	report := find(t, flush(), "/v1/errors")
+	if report["traceId"] != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Errorf("traceId = %v, want the trace of the traceparent header", report["traceId"])
+	}
+	if report["traceSampled"] != false {
+		t.Errorf("traceSampled = %v, want false: the client sends no spans for this trace", report["traceSampled"])
+	}
 }
 
 func boom(http.ResponseWriter, *http.Request) {
@@ -232,6 +260,10 @@ func TestMiddleware_reportsPanics(t *testing.T) {
 	}
 
 	got, attrs := span(t, find(t, all, "/v1/traces"))
+	if report["spanId"] != got["spanId"] || report["traceSampled"] != true {
+		t.Errorf("report spanId = %v / traceSampled %v, want the request span %v, sampled",
+			report["spanId"], report["traceSampled"], got["spanId"])
+	}
 	if attrs["http.response.status_code"] != "500" {
 		t.Errorf("status code = %v, want 500", attrs["http.response.status_code"])
 	}
