@@ -187,6 +187,26 @@ func TestPackage_tracesRequests(t *testing.T) {
 	})
 }
 
+func TestPackage_redactsSensitiveQueryParameters(t *testing.T) {
+	app, flush := newApp(t, "test-key", flare.WithCensoredQueryParameters("pin"))
+
+	app.Get("/fail?token=secret-token&pin=1234&page=2").AssertStatus(http.StatusInternalServerError)
+	all := flush()
+
+	attributes := map[string]map[string]any{
+		"span":   typed(spans(all)["GET /fail"]["attributes"]),
+		"report": find(t, all, "/v1/errors")["attributes"].(map[string]any),
+	}
+	for name, attrs := range attributes {
+		for _, key := range []string{"url.full", "flare.entry_point.value"} {
+			value, _ := attrs[key].(string)
+			if !strings.HasSuffix(value, "/fail?token=REDACTED&pin=REDACTED&page=2") {
+				t.Errorf("%s %s = %q, want the token and the pin redacted", name, key, value)
+			}
+		}
+	}
+}
+
 func TestPackage_sendsLogs(t *testing.T) {
 	app, flush := newApp(t, "test-key")
 

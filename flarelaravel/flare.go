@@ -89,7 +89,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		return slog.NewMultiHandler(next, &p.locations, web.LogHandler(client.LogHandler()))
 	})
 	app.Middleware(func(m *laravel.Middleware) {
-		m.Global.Prepend(describeRequest{censorIPs: client.CensorsClientIPs()})
+		m.Global.Prepend(describeRequest{client: client})
 	})
 
 	return nil
@@ -164,7 +164,7 @@ func (p *Package) report(ctx context.Context, err error) {
 	}
 
 	var opts []flare.ReportOption
-	for key, value := range contextAttributes(ctx, client.CensorsClientIPs()) {
+	for key, value := range contextAttributes(ctx, client) {
 		opts = append(opts, flare.WithAttribute(key, value))
 	}
 
