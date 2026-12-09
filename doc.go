@@ -5,7 +5,7 @@
 package flare
 
 // Version is the version of this client, sent as telemetry.sdk.version.
-const Version = "0.1.1"
+const Version = "0.2.0"
 
 // sdkName is sent as telemetry.sdk.name.
 const sdkName = "spatie/flare-client-go"
