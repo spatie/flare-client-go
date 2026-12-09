@@ -15,9 +15,9 @@ import (
 
 // contextAttributes describes what the application was doing in ctx: a
 // request, a queued job, or a command.
-func contextAttributes(ctx context.Context, censorIPs bool) map[string]any {
+func contextAttributes(ctx context.Context, client *flare.Client) map[string]any {
 	if r, ok := ctx.(*web.Request); ok {
-		return requestAttributes(r, censorIPs)
+		return requestAttributes(client, r)
 	}
 
 	if attempt := attemptOf(ctx); attempt != nil {
@@ -56,8 +56,8 @@ func attemptOf(ctx context.Context) (attempt *queue.Attempt) {
 	return queue.AttemptOf(ctx)
 }
 
-func requestAttributes(r *web.Request, censorIPs bool) map[string]any {
-	url := flare.RedactURL(r.FullURL())
+func requestAttributes(client *flare.Client, r *web.Request) map[string]any {
+	url := client.RedactURL(r.FullURL())
 
 	attrs := map[string]any{
 		"flare.entry_point.type":  "web",
@@ -67,7 +67,7 @@ func requestAttributes(r *web.Request, censorIPs bool) map[string]any {
 		"url.path":                r.URL.Path,
 		"server.address":          r.Hostname(),
 	}
-	if !censorIPs {
+	if !client.CensorsClientIPs() {
 		attrs["client.address"] = r.IP()
 	}
 	if agent := r.UserAgent(); agent != "" {
@@ -97,7 +97,7 @@ func commandName() string {
 // describeRequest is global middleware that adds Flare's request attributes
 // to the span that Laravel starts for each request.
 type describeRequest struct {
-	censorIPs bool
+	client *flare.Client
 }
 
 func (d describeRequest) Handle(r *web.Request, next web.Next) *web.Response {
@@ -109,7 +109,7 @@ func (d describeRequest) Handle(r *web.Request, next web.Next) *web.Response {
 	// The route is only known after routing, and a panic must not skip this.
 	defer func() {
 		attrs := []attribute.KeyValue{attribute.String("flare.span_type", "request")}
-		for key, value := range requestAttributes(r, d.censorIPs) {
+		for key, value := range requestAttributes(d.client, r) {
 			attrs = append(attrs, attribute.String(key, value.(string)))
 		}
 		span.SetAttributes(attrs...)
