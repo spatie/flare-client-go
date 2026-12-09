@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -92,8 +93,16 @@ func (c *Client) buildReport(o *occurrence) report {
 	if len(o.chain) > 1 {
 		attributes["context.exception"] = map[string]any{"error_chain": o.chain}
 	}
+	custom := map[string]json.RawMessage{}
 	for key, value := range o.attributes {
-		attributes[key] = value
+		if name, found := strings.CutPrefix(key, contextPrefix); found {
+			custom[name] = value
+		} else {
+			attributes[key] = value
+		}
+	}
+	if len(custom) > 0 {
+		attributes[customContext] = custom
 	}
 
 	frames := parseStack(o.stack)
@@ -121,11 +130,18 @@ func (c *Client) buildReport(o *occurrence) report {
 }
 
 // ContextWithAttributes returns a context that carries attributes, such as
-// "user.id". Every error reported with that context gets them.
+// "user.id". Every error reported with that context gets them. Use it for
+// the names Flare knows, and [AttachContext] for your own data.
 func ContextWithAttributes(ctx context.Context, attributes map[string]any) context.Context {
 	attributes = maps.Clone(attributes)
 
 	return scope.With(ctx, func() map[string]any { return attributes })
+}
+
+// AttachContext returns a context that carries a group of custom data.
+// Every error reported with that context gets it. See [WithContext].
+func AttachContext(ctx context.Context, name string, values map[string]any) context.Context {
+	return ContextWithAttributes(ctx, map[string]any{contextPrefix + name: maps.Clone(values)})
 }
 
 // encodeAttributes turns the values into JSON on the caller's goroutine,

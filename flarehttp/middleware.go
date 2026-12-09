@@ -41,7 +41,7 @@ func Middleware(client *flare.Client) func(http.Handler) http.Handler {
 
 			// The router below sets r.Pattern, so the attributes are read
 			// when an error is reported, not now.
-			ctx = scope.With(ctx, func() map[string]any { return requestAttributes(r, client.CensorsClientIPs()) })
+			ctx = scope.With(ctx, func() map[string]any { return requestAttributes(client, r) })
 
 			ctx, span := tracer.Start(ctx, r.Method, trace.WithSpanKind(trace.SpanKindServer))
 			r = r.WithContext(ctx)
@@ -54,7 +54,7 @@ func Middleware(client *flare.Client) func(http.Handler) http.Handler {
 					sw.status = http.StatusInternalServerError
 				}
 
-				finishSpan(span, r, sw.status, client.CensorsClientIPs())
+				finishSpan(client, span, r, sw.status)
 
 				if recovered != nil {
 					panic(recovered)
@@ -66,7 +66,7 @@ func Middleware(client *flare.Client) func(http.Handler) http.Handler {
 	}
 }
 
-func finishSpan(span trace.Span, r *http.Request, status int, censorIPs bool) {
+func finishSpan(client *flare.Client, span trace.Span, r *http.Request, status int) {
 	if !span.IsRecording() {
 		span.End()
 
@@ -77,7 +77,7 @@ func finishSpan(span trace.Span, r *http.Request, status int, censorIPs bool) {
 		attribute.String("flare.span_type", "request"),
 		attribute.Int("http.response.status_code", status),
 	}
-	for key, value := range requestAttributes(r, censorIPs) {
+	for key, value := range requestAttributes(client, r) {
 		attrs = append(attrs, attribute.String(key, value.(string)))
 	}
 	span.SetAttributes(attrs...)
@@ -93,12 +93,12 @@ func finishSpan(span trace.Span, r *http.Request, status int, censorIPs bool) {
 
 // requestAttributes describes the request for both spans and error reports.
 // Every value is a string.
-func requestAttributes(r *http.Request, censorIPs bool) map[string]any {
+func requestAttributes(client *flare.Client, r *http.Request) map[string]any {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
-	url := truncate(flare.RedactURL(scheme + "://" + r.Host + r.URL.RequestURI()))
+	url := truncate(client.RedactURL(scheme + "://" + r.Host + r.URL.RequestURI()))
 
 	attrs := map[string]any{
 		"flare.entry_point.type":  "web",
@@ -112,7 +112,7 @@ func requestAttributes(r *http.Request, censorIPs bool) map[string]any {
 	if agent := r.UserAgent(); agent != "" {
 		attrs["user_agent.original"] = truncate(agent)
 	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && !censorIPs {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && !client.CensorsClientIPs() {
 		attrs["client.address"] = host
 	}
 	if route := route(r); route != "" {

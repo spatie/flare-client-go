@@ -56,11 +56,13 @@ To report a panic and then let it continue:
 defer client.Recover(ctx)
 ```
 
-To attach data to one error:
+To attach your own data to one error:
 
 ```go
-client.Report(ctx, err, flare.WithAttribute("order.id", order.ID))
+client.Report(ctx, err, flare.WithContext("payment", map[string]any{"provider": "mollie"}))
 ```
+
+Flare shows the data on the error page, in a group with the name you gave.
 
 To give an error a name of your own:
 
@@ -68,7 +70,22 @@ To give an error a name of your own:
 client.Report(ctx, err, flare.WithClass("PaymentFailed"))
 ```
 
-To attach data to every error reported with a context:
+To attach your own data to every error reported with a context:
+
+```go
+ctx = flare.AttachContext(ctx, "order", map[string]any{"id": order.ID})
+```
+
+To attach your own data to every error:
+
+```go
+client, err := flare.New(os.Getenv("FLARE_KEY"),
+	flare.WithGlobalContext("deployment", map[string]any{"region": "eu-west-1"}))
+```
+
+When two groups have the same name, the one for the error wins, then the one of the context.
+
+For the attributes Flare knows, such as `user.id`, use `flare.WithAttribute` and `flare.ContextWithAttributes`:
 
 ```go
 ctx = flare.ContextWithAttributes(ctx, map[string]any{"user.id": user.ID})

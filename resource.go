@@ -4,6 +4,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strings"
 )
 
 // resourceAttributes describes the application and where it runs. Every
@@ -15,7 +16,7 @@ func resourceAttributes(cfg config) map[string]any {
 		"telemetry.sdk.name":      sdkName,
 		"telemetry.sdk.version":   Version,
 		"flare.language.name":     "go",
-		"flare.language.version":  runtime.Version(),
+		"flare.language.version":  strings.TrimPrefix(runtime.Version(), "go"),
 		"process.runtime.name":    "go",
 		"process.runtime.version": runtime.Version(),
 		"process.pid":             os.Getpid(),

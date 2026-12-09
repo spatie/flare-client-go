@@ -52,6 +52,27 @@ func ExampleContextWithAttributes() {
 	client.Report(ctx, errors.New("payment failed"))
 }
 
+func ExampleWithContext() {
+	client, _ := flare.New(os.Getenv("FLARE_KEY"))
+
+	client.Report(context.Background(), errors.New("payment failed"),
+		flare.WithContext("payment", map[string]any{"provider": "mollie"}))
+}
+
+func ExampleAttachContext() {
+	client, _ := flare.New(os.Getenv("FLARE_KEY"))
+
+	ctx := flare.AttachContext(context.Background(), "order", map[string]any{"id": 1234})
+	client.Report(ctx, errors.New("payment failed"))
+}
+
+func ExampleWithGlobalContext() {
+	client, _ := flare.New(os.Getenv("FLARE_KEY"),
+		flare.WithGlobalContext("deployment", map[string]any{"region": "eu-west-1"}))
+
+	client.Report(context.Background(), errors.New("payment failed"))
+}
+
 func Example_http() {
 	client, _ := flare.New(os.Getenv("FLARE_KEY"))
 

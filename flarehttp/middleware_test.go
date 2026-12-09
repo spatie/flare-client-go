@@ -394,6 +394,40 @@ func TestMiddleware_privacy(t *testing.T) {
 		}
 	})
 
+	t.Run("redacts sensitive query parameters", func(t *testing.T) {
+		t.Parallel()
+
+		client, flush := newClient(t)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://shop.test/files?token=abc&page=2", nil)
+		serve(client, "/files", func(_ http.ResponseWriter, r *http.Request) {
+			client.Report(r.Context(), errors.New("boom"))
+		}, req)
+		requests := flush()
+
+		want := "http://shop.test/files?token=REDACTED&page=2"
+		_, attrs := span(t, find(t, requests, "/v1/traces"))
+		for _, key := range []string{"url.full", "flare.entry_point.value"} {
+			if attrs[key] != want {
+				t.Errorf("span %s = %v, want %v", key, attrs[key], want)
+			}
+		}
+		report := find(t, requests, "/v1/errors")["attributes"].(map[string]any)
+		for _, key := range []string{"url.full", "flare.entry_point.value"} {
+			if report[key] != want {
+				t.Errorf("report %s = %v, want %v", key, report[key], want)
+			}
+		}
+	})
+
+	t.Run("can add sensitive query parameters", func(t *testing.T) {
+		t.Parallel()
+
+		attrs := request(t, flare.WithCensoredQueryParameters("page"))
+		if want := "http://shop.test/files?Signature=REDACTED&page=REDACTED"; attrs["url.full"] != want {
+			t.Errorf("url.full = %v, want %v", attrs["url.full"], want)
+		}
+	})
+
 	t.Run("can leave out the client IP", func(t *testing.T) {
 		t.Parallel()
 

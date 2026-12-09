@@ -1,6 +1,10 @@
 package flare
 
-import "strings"
+import (
+	"net/url"
+	"slices"
+	"strings"
+)
 
 const redacted = "REDACTED"
 
@@ -16,16 +20,31 @@ var redactedQueryKeys = []string{
 	"X-Goog-Signature",
 }
 
+// defaultCensoredQueryKeys are the query parameters that are sensitive by
+// default.
+var defaultCensoredQueryKeys = []string{"token", "access_token", "password", "secret", "key", "api_key"}
+
 // RedactURL returns url with the user name, the password, and the values of
-// signed URL parameters, such as X-Amz-Signature, replaced by REDACTED. The
-// integrations use it for every URL they send.
+// sensitive query parameters replaced by REDACTED. It uses the default list
+// of sensitive names. See [WithCensoredQueryParameters].
 func RedactURL(url string) string {
+	return redactURL(url, defaultCensoredQueryKeys)
+}
+
+// RedactURL is like the function [RedactURL], with the names set by
+// [WithCensoredQueryParameters]. The integrations use it for every URL they
+// send.
+func (c *Client) RedactURL(url string) string {
+	return redactURL(url, c.cfg.censoredQuery)
+}
+
+func redactURL(url string, censored []string) string {
 	url, fragment, hasFragment := strings.Cut(url, "#")
 	start, query, hasQuery := strings.Cut(url, "?")
 
 	out := redactUserInfo(start)
 	if hasQuery {
-		out += "?" + redactQuery(query)
+		out += "?" + redactQuery(query, censored)
 	}
 	if hasFragment {
 		out += "#" + fragment
@@ -57,11 +76,11 @@ func redactUserInfo(start string) string {
 	return scheme + "://" + userInfo + authority[at:] + path
 }
 
-func redactQuery(query string) string {
+func redactQuery(query string, censored []string) string {
 	parameters := strings.Split(query, "&")
 	for i, parameter := range parameters {
 		key, _, hasValue := strings.Cut(parameter, "=")
-		if hasValue && isRedactedKey(key) {
+		if hasValue && isRedactedKey(key, censored) {
 			parameters[i] = key + "=" + redacted
 		}
 	}
@@ -69,12 +88,12 @@ func redactQuery(query string) string {
 	return strings.Join(parameters, "&")
 }
 
-func isRedactedKey(key string) bool {
-	for _, name := range redactedQueryKeys {
-		if strings.EqualFold(key, name) {
-			return true
-		}
+func isRedactedKey(key string, censored []string) bool {
+	// A server reads "to%6Ben" as "token".
+	if decoded, err := url.QueryUnescape(key); err == nil {
+		key = decoded
 	}
+	isKey := func(name string) bool { return strings.EqualFold(key, name) }
 
-	return false
+	return slices.ContainsFunc(redactedQueryKeys, isKey) || slices.ContainsFunc(censored, isKey)
 }

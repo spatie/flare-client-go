@@ -107,7 +107,7 @@ func (a app) reportError(w http.ResponseWriter, r *http.Request) {
 	ctx := flare.ContextWithAttributes(r.Context(), map[string]any{"user.id": "42"})
 
 	err := fmt.Errorf("charging the card: %w", errors.New("the payment provider is down"))
-	a.client.Report(ctx, err, flare.WithAttribute("order.id", 1234))
+	a.client.Report(ctx, err, flare.WithContext("order", map[string]any{"id": 1234}))
 
 	http.Error(w, "reported an error", http.StatusInternalServerError)
 }
