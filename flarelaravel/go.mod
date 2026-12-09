@@ -3,7 +3,7 @@ module github.com/spatie/flare-client-go/flarelaravel
 go 1.27
 
 require (
-	github.com/spatie/flare-client-go v0.1.2-0.20261209134521-922ab8d9df3b
+	github.com/spatie/flare-client-go v0.2.0
 	go.laravel.com v0.2.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
