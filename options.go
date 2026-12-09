@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,6 +35,7 @@ type config struct {
 	sampleRate     float64
 	trustRemote    bool
 	censorIPs      bool
+	censoredQuery  []string
 	spanProcessors []sdktrace.SpanProcessor
 	resolvers      []func(context.Context) map[string]any
 	logLevel       slog.Leveler
@@ -49,10 +51,11 @@ func defaultConfig(key string) config {
 			// A redirect would carry the API key and the data to another host.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		serviceName: filepath.Base(os.Args[0]),
-		sampleRate:  0.1,
-		logLevel:    slog.LevelInfo,
-		onError:     func(error) {},
+		serviceName:   filepath.Base(os.Args[0]),
+		sampleRate:    0.1,
+		censoredQuery: defaultCensoredQueryKeys,
+		logLevel:      slog.LevelInfo,
+		onError:       func(error) {},
 	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path != "" {
 		cfg.appModules = []string{info.Main.Path}
@@ -150,6 +153,26 @@ func WithCensoredClientIPs() Option {
 	return func(c *config) { c.censorIPs = true }
 }
 
+// WithCensoredQueryParameters adds query parameters of a URL that are
+// sensitive. The integrations replace their values by REDACTED. The letter
+// case of a name does not matter.
+//
+// These names are always sensitive: "token", "access_token", "password",
+// "secret", "key" and "api_key". So are signed URL parameters, such as
+// X-Amz-Signature.
+func WithCensoredQueryParameters(names ...string) Option {
+	return func(c *config) { c.censoredQuery = append(slices.Clone(c.censoredQuery), names...) }
+}
+
+// WithGlobalContext adds a group of custom data to each reported error. See
+// [WithContext]. A group with the same name from [AttachContext] or
+// [WithContext] wins over this one.
+func WithGlobalContext(name string, values map[string]any) Option {
+	attributes := map[string]any{contextPrefix + name: maps.Clone(values)}
+
+	return WithContextAttributes(func(context.Context) map[string]any { return attributes })
+}
+
 // WithContextAttributes adds attributes to each reported error. The client
 // calls resolve with the context of the report, so resolve can read what the
 // context carries, such as the logged-in user. Attributes from
@@ -202,7 +225,9 @@ type reportConfig struct {
 // ReportOption customizes a single error report.
 type ReportOption func(*reportConfig)
 
-// WithAttribute adds an attribute to the report, such as "user.id".
+// WithAttribute adds an attribute to the report. Use it for the names Flare
+// knows, such as "user.id". Flare does not show other names on the error
+// page: use [WithContext] for your own data.
 func WithAttribute(key string, value any) ReportOption {
 	return func(c *reportConfig) {
 		if c.attributes == nil {
@@ -210,6 +235,22 @@ func WithAttribute(key string, value any) ReportOption {
 		}
 		c.attributes[key] = value
 	}
+}
+
+// customContext is the attribute Flare shows as custom context. A group is
+// carried as its own attribute, so that one with the same name can replace
+// it, and buildReport joins the groups.
+const (
+	customContext = "context.custom"
+	contextPrefix = customContext + "."
+)
+
+// WithContext adds a group of custom data to the report. Flare shows it on
+// the error page under name:
+//
+//	client.Report(ctx, err, flare.WithContext("payment", map[string]any{"provider": "mollie"}))
+func WithContext(name string, values map[string]any) ReportOption {
+	return WithAttribute(contextPrefix+name, values)
 }
 
 // WithGrouping overrides how Flare groups this error.

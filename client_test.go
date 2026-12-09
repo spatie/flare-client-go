@@ -9,7 +9,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -725,5 +727,41 @@ func TestClient_Report_withContextAttributes(t *testing.T) {
 	}
 	if err := <-failed; !strings.Contains(err.Error(), "broken resolver") {
 		t.Errorf("error handler got %v, want the panic of the resolver", err)
+	}
+}
+
+func TestClient_Report_withContext(t *testing.T) {
+	t.Parallel()
+
+	client, requests := newTestClient(t, http.StatusCreated,
+		WithGlobalContext("shop", map[string]any{"region": "eu"}),
+		WithGlobalContext("payment", map[string]any{"provider": "from the client"}),
+	)
+
+	ctx := AttachContext(context.Background(), "order", map[string]any{"id": 42})
+	ctx = AttachContext(ctx, "payment", map[string]any{"provider": "from the context"})
+	client.Report(ctx, errors.New("card declined"), WithContext("payment", map[string]any{"provider": "mollie"}))
+	flush(t, client)
+
+	attributes := next(t, requests).body["attributes"].(map[string]any)
+	want := map[string]any{
+		"shop":    map[string]any{"region": "eu"},
+		"order":   map[string]any{"id": float64(42)},
+		"payment": map[string]any{"provider": "mollie"},
+	}
+	if got := attributes["context.custom"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("context.custom = %v, want %v", got, want)
+	}
+}
+
+func TestResourceAttributes_languageVersion(t *testing.T) {
+	t.Parallel()
+
+	attrs := resourceAttributes(defaultConfig("test-key"))
+	if got := attrs["process.runtime.version"]; got != runtime.Version() {
+		t.Errorf("process.runtime.version = %v, want %v", got, runtime.Version())
+	}
+	if got, _ := attrs["flare.language.version"].(string); got == "" || strings.HasPrefix(got, "go") {
+		t.Errorf("flare.language.version = %q, want the version without the go prefix", got)
 	}
 }
