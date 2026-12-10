@@ -97,7 +97,7 @@ func (c *Client) Report(ctx context.Context, err error, opts ...ReportOption) {
 	}
 	defer c.guard("reporting an error")
 
-	o := newOccurrence(c.attributes(ctx), errorClass(err), err.Error(), errorChain(err), callers(1), false, opts)
+	o := newOccurrence(c.attributes(ctx), errorClass(err), err.Error(), errorChain(err), previousErrors(err), callers(1), false, opts)
 	recordOnSpan(ctx, o)
 	c.linkToTrace(ctx, o)
 	c.enqueue(o)
@@ -114,11 +114,12 @@ func (c *Client) ReportPanic(ctx context.Context, recovered any, opts ...ReportO
 
 	class, message := "panic", fmt.Sprint(recovered)
 	var chain []string
+	var previous []previousError
 	if err, ok := recovered.(error); ok {
-		class, chain = errorClass(err), errorChain(err)
+		class, chain, previous = errorClass(err), errorChain(err), previousErrors(err)
 	}
 
-	o := newOccurrence(c.attributes(ctx), class, message, chain, callers(1), true, opts)
+	o := newOccurrence(c.attributes(ctx), class, message, chain, previous, callers(1), true, opts)
 	recordOnSpan(ctx, o)
 	c.linkToTrace(ctx, o)
 	c.enqueue(o)
