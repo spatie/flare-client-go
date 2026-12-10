@@ -31,6 +31,7 @@ type occurrence struct {
 	class        string
 	message      string
 	chain        []string
+	previous     []previousError
 	seenAt       time.Time
 	trackingUUID string
 	pcs          []uintptr
@@ -45,7 +46,8 @@ type occurrence struct {
 }
 
 func newOccurrence(
-	attributes map[string]any, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
+	attributes map[string]any, class, message string, chain []string, previous []previousError, pcs []uintptr, panicked bool,
+	opts []ReportOption,
 ) *occurrence {
 	cfg := reportConfig{attributes: attributes}
 	for _, opt := range opts {
@@ -59,6 +61,7 @@ func newOccurrence(
 		class:        class,
 		message:      truncate(message, maxMessageSize),
 		chain:        chain,
+		previous:     previous,
 		seenAt:       time.Now(),
 		trackingUUID: newUUID(),
 		pcs:          pcs,
@@ -72,18 +75,19 @@ func newOccurrence(
 
 // report is the JSON body of POST /v1/errors.
 type report struct {
-	ExceptionClass string         `json:"exceptionClass"`
-	Message        string         `json:"message"`
-	SeenAtUnixNano int64          `json:"seenAtUnixNano"`
-	TrackingUUID   string         `json:"trackingUuid"`
-	Handled        bool           `json:"handled"`
-	Grouping       Grouping       `json:"overriddenGrouping,omitempty"`
-	Attributes     map[string]any `json:"attributes"`
-	Events         []struct{}     `json:"events"`
-	Stacktrace     []frame        `json:"stacktrace"`
-	TraceID        string         `json:"traceId,omitempty"`
-	SpanID         string         `json:"spanId,omitempty"`
-	TraceSampled   *bool          `json:"traceSampled,omitempty"`
+	ExceptionClass string          `json:"exceptionClass"`
+	Message        string          `json:"message"`
+	SeenAtUnixNano int64           `json:"seenAtUnixNano"`
+	TrackingUUID   string          `json:"trackingUuid"`
+	Handled        bool            `json:"handled"`
+	Grouping       Grouping        `json:"overriddenGrouping,omitempty"`
+	Attributes     map[string]any  `json:"attributes"`
+	Events         []struct{}      `json:"events"`
+	Stacktrace     []frame         `json:"stacktrace"`
+	Previous       []previousError `json:"previous,omitempty"`
+	TraceID        string          `json:"traceId,omitempty"`
+	SpanID         string          `json:"spanId,omitempty"`
+	TraceSampled   *bool           `json:"traceSampled,omitempty"`
 }
 
 func (c *Client) buildReport(o *occurrence) report {
@@ -121,6 +125,7 @@ func (c *Client) buildReport(o *occurrence) report {
 		Attributes:     attributes,
 		Events:         []struct{}{},
 		Stacktrace:     c.stacktrace(frames),
+		Previous:       o.previous,
 	}
 	if o.traceID != "" {
 		r.TraceID, r.SpanID, r.TraceSampled = o.traceID, o.spanID, &o.traceSampled
@@ -227,6 +232,47 @@ func errorChain(err error) []string {
 	}
 
 	return chain
+}
+
+// previousError is an error that the reported error wraps. A wrapped Go
+// error has no stack trace of its own, so Stacktrace is always empty.
+type previousError struct {
+	ExceptionClass string  `json:"exceptionClass"`
+	Message        string  `json:"message"`
+	Stacktrace     []frame `json:"stacktrace"`
+}
+
+// previousErrors returns the errors below the one that names the report,
+// the direct cause first. A fmt.Errorf layer is left out, because its text
+// is already in the message of the error above it. Errors joined with
+// errors.Join or several %w verbs are not followed.
+func previousErrors(err error) []previousError {
+	var links []error
+	for ; err != nil && len(links) < maxErrorChain; err = errors.Unwrap(err) {
+		links = append(links, err)
+	}
+
+	named := max(0, slices.IndexFunc(links, func(link error) bool {
+		return !slices.Contains(genericTypes, fmt.Sprintf("%T", link))
+	}))
+
+	var previous []previousError
+	for _, link := range links[named+1:] {
+		class := fmt.Sprintf("%T", link)
+		if class == "*fmt.wrapError" {
+			continue
+		}
+		if slices.Contains(genericTypes, class) {
+			class = genericClass
+		}
+		previous = append(previous, previousError{
+			ExceptionClass: class,
+			Message:        truncate(link.Error(), maxMessageSize),
+			Stacktrace:     []frame{},
+		})
+	}
+
+	return previous
 }
 
 func newUUID() string {

@@ -215,6 +215,79 @@ func TestClient_Report_options(t *testing.T) {
 	}
 }
 
+func TestClient_Report_previous(t *testing.T) {
+	t.Parallel()
+
+	declined := &declinedError{Code: "insufficient_funds", Err: errors.New("the issuer declined the charge")}
+
+	tests := []struct {
+		name         string
+		report       func(*Client)
+		wantClass    string
+		wantMessage  string
+		wantPrevious string
+	}{
+		{
+			name:         "an error that wraps nothing",
+			report:       func(c *Client) { c.Report(context.Background(), errors.New("boom")) },
+			wantClass:    "error",
+			wantMessage:  "boom",
+			wantPrevious: "",
+		},
+		{
+			name: "a wrapped error",
+			report: func(c *Client) {
+				c.Report(context.Background(), fmt.Errorf("checkout order %d: %w", 12, declined))
+			},
+			wantClass:    "*flare.declinedError",
+			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
+			wantPrevious: `[{"exceptionClass":"error","message":"the issuer declined the charge","stacktrace":[]}]`,
+		},
+		{
+			name: "a panic with a wrapped error",
+			report: func(c *Client) {
+				func() {
+					defer func() { c.ReportPanic(context.Background(), recover()) }()
+					panic(fmt.Errorf("checkout order %d: %w", 12, declined))
+				}()
+			},
+			wantClass:    "*flare.declinedError",
+			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
+			wantPrevious: `[{"exceptionClass":"error","message":"the issuer declined the charge","stacktrace":[]}]`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client, requests := newTestClient(t, http.StatusCreated)
+
+			tt.report(client)
+			flush(t, client)
+
+			got := next(t, requests)
+			if got.body["exceptionClass"] != tt.wantClass {
+				t.Errorf("exceptionClass = %v, want %v", got.body["exceptionClass"], tt.wantClass)
+			}
+			if got.body["message"] != tt.wantMessage {
+				t.Errorf("message = %v, want %v", got.body["message"], tt.wantMessage)
+			}
+			previous, found := got.body["previous"]
+			if tt.wantPrevious == "" {
+				if found {
+					t.Errorf("previous = %v, want no previous key", previous)
+				}
+
+				return
+			}
+			if encoded, _ := json.Marshal(previous); string(encoded) != tt.wantPrevious {
+				t.Errorf("previous = %s, want %s", encoded, tt.wantPrevious)
+			}
+		})
+	}
+}
+
 func TestClient_Report_ignoresNil(t *testing.T) {
 	t.Parallel()
 
