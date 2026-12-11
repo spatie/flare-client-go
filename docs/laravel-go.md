@@ -30,6 +30,14 @@ Add your key to `.env`:
 FLARE_KEY=your-private-api-key
 ```
 
+Then send a test error to see that the setup works:
+
+```sh
+go run . flare:test
+```
+
+The error shows up in your Flare project within a few seconds. When sending fails, the command tells you why, such as a missing or wrong key.
+
 ## What is sent
 
 - **Errors:** server errors, recovered panics, and failed commands, jobs, and scheduled tasks. Errors you report with `r.Report(err)` or `laravel.Report(ctx, err)` are included.

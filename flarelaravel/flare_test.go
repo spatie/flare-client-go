@@ -355,6 +355,39 @@ func TestPackage_withoutKeySendsNothing(t *testing.T) {
 	}
 }
 
+func TestPackage_testCommand(t *testing.T) {
+	t.Run("sends a test error", func(t *testing.T) {
+		app, flush := newApp(t, "test-key")
+
+		app.Command("flare:test").AssertSuccessful().AssertErrorOutputContains("Sent a test error to Flare")
+
+		report := find(t, flush(), "/v1/errors")
+		if report["exceptionClass"] != "FlareTestError" {
+			t.Errorf("exceptionClass = %v, want FlareTestError", report["exceptionClass"])
+		}
+	})
+
+	t.Run("fails without a key", func(t *testing.T) {
+		app, flush := newApp(t, "")
+
+		app.Command("flare:test").AssertExitCode(1).AssertErrorOutputContains("FLARE_KEY is not set")
+
+		if all := flush(); len(all) != 0 {
+			t.Fatalf("got %d requests to Flare without a key", len(all))
+		}
+	})
+}
+
+func TestExplain(t *testing.T) {
+	refused := explain(&flare.HTTPError{Path: "/v1/errors", StatusCode: http.StatusUnauthorized})
+	if !strings.Contains(refused, "did not accept the API key") {
+		t.Errorf("explain(401) = %q", refused)
+	}
+	if other := explain(errors.New("no route to host")); !strings.Contains(other, "no route to host") {
+		t.Errorf("explain = %q, want the cause", other)
+	}
+}
+
 func TestInstall(t *testing.T) {
 	options := Install(laravel.Options{})
 	if len(options.Packages) != 1 || options.TracerProvider == nil {
