@@ -21,6 +21,8 @@ const (
 	maxMessageSize   = 10_000
 	maxAttributeSize = 16_000
 	maxErrorChain    = 32
+	// Flare keeps no more previous exceptions than this.
+	maxPreviousErrors = 5
 	// Flare rejects larger reports.
 	maxReportSize = 500_000
 )
@@ -46,13 +48,13 @@ type occurrence struct {
 }
 
 func newOccurrence(
-	attributes map[string]any, class, message string, chain []string, previous []previousError, pcs []uintptr, panicked bool,
-	opts []ReportOption,
+	attributes map[string]any, info errorInfo, message string, pcs []uintptr, panicked bool, opts []ReportOption,
 ) *occurrence {
 	cfg := reportConfig{attributes: attributes}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	class := info.class
 	if cfg.class != "" {
 		class = cfg.class
 	}
@@ -60,8 +62,8 @@ func newOccurrence(
 	return &occurrence{
 		class:        class,
 		message:      truncate(message, maxMessageSize),
-		chain:        chain,
-		previous:     previous,
+		chain:        info.chain,
+		previous:     info.previous,
 		seenAt:       time.Now(),
 		trackingUUID: newUUID(),
 		pcs:          pcs,
@@ -208,30 +210,20 @@ const genericClass = "error"
 // genericTypes are what errors.New, fmt.Errorf and errors.Join return.
 var genericTypes = []string{"*errors.errorString", "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError"}
 
-// errorClass returns the first type in the chain of err that says
-// something about the error, such as "*fs.PathError".
-func errorClass(err error) string {
-	for range maxErrorChain {
-		if err == nil {
-			break
-		}
-		if class := fmt.Sprintf("%T", err); !slices.Contains(genericTypes, class) {
-			return class
-		}
-		err = errors.Unwrap(err)
-	}
-
-	return genericClass
+func typeName(err error) string {
+	return fmt.Sprintf("%T", err)
 }
 
-// errorChain returns the type of err and of the errors it wraps.
-func errorChain(err error) []string {
-	var chain []string
-	for ; err != nil && len(chain) < maxErrorChain; err = errors.Unwrap(err) {
-		chain = append(chain, fmt.Sprintf("%T", err))
-	}
+func isGeneric(err error) bool {
+	return slices.Contains(genericTypes, typeName(err))
+}
 
-	return chain
+// unwrap is errors.Unwrap, but it survives an Unwrap method that panics,
+// such as one on a nil pointer.
+func unwrap(err error) (wrapped error) {
+	defer func() { _ = recover() }()
+
+	return errors.Unwrap(err)
 }
 
 // previousError is an error that the reported error wraps. A wrapped Go
@@ -242,34 +234,56 @@ type previousError struct {
 	Stacktrace     []frame `json:"stacktrace"`
 }
 
-// previousErrors returns every error below the one that names the report,
-// the direct cause first. An error whose type says nothing about it, such
-// as a fmt.Errorf layer, gets the class "error". Errors joined with
-// errors.Join or several %w verbs are not followed.
-func previousErrors(err error) []previousError {
+// errorInfo is what a report takes from an error and the errors it wraps.
+type errorInfo struct {
+	// class is the first type in the chain that says something about the
+	// error, such as "*fs.PathError".
+	class string
+	// chain is the type of the error and of the errors it wraps.
+	chain []string
+	// previous holds the errors below the one that names the report, the
+	// direct cause first.
+	previous []previousError
+}
+
+// inspectError walks err with errors.Unwrap. Errors joined with errors.Join
+// or several %w verbs are not followed.
+func inspectError(err error) errorInfo {
 	var links []error
-	for ; err != nil && len(links) < maxErrorChain; err = errors.Unwrap(err) {
+	for ; err != nil && len(links) < maxErrorChain; err = unwrap(err) {
 		links = append(links, err)
 	}
 
-	named := max(0, slices.IndexFunc(links, func(link error) bool {
-		return !slices.Contains(genericTypes, fmt.Sprintf("%T", link))
-	}))
+	info := errorInfo{class: genericClass}
+	for _, link := range links {
+		info.chain = append(info.chain, typeName(link))
+	}
 
-	var previous []previousError
-	for _, link := range links[named+1:] {
-		class := fmt.Sprintf("%T", link)
-		if slices.Contains(genericTypes, class) {
-			class = genericClass
+	// Without a typed error, the outermost error names the report.
+	named := slices.IndexFunc(links, func(link error) bool { return !isGeneric(link) })
+	if named < 0 {
+		named = 0
+	} else {
+		info.class = typeName(links[named])
+	}
+
+	for _, link := range links[min(named+1, len(links)):] {
+		if len(info.previous) == maxPreviousErrors {
+			break
 		}
-		previous = append(previous, previousError{
+		class := genericClass
+		if !isGeneric(link) {
+			class = typeName(link)
+		}
+		info.previous = append(info.previous, previousError{
 			ExceptionClass: class,
-			Message:        truncate(link.Error(), maxMessageSize),
-			Stacktrace:     []frame{},
+			// Unlike link.Error(), fmt survives an Error method that panics.
+			Message:    truncate(fmt.Sprint(link), maxMessageSize),
+			Stacktrace: []frame{},
 		})
 	}
 
-	return previous
+	return info
 }
 
 func newUUID() string {

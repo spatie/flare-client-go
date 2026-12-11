@@ -31,7 +31,7 @@ func TestErrorClass(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := errorClass(tt.err); got != tt.want {
+			if got := inspectError(tt.err).class; got != tt.want {
 				t.Errorf("errorClass = %q, want %q", got, tt.want)
 			}
 		})
@@ -44,7 +44,7 @@ func TestErrorChain(t *testing.T) {
 	err := fmt.Errorf("reading: %w", &fs.PathError{Op: "open", Path: "x", Err: fs.ErrNotExist})
 
 	want := []string{"*fmt.wrapError", "*fs.PathError", "*errors.errorString"}
-	if got := errorChain(err); !slices.Equal(got, want) {
+	if got := inspectError(err).chain; !slices.Equal(got, want) {
 		t.Errorf("errorChain = %v, want %v", got, want)
 	}
 }
@@ -58,10 +58,10 @@ func (e selfWrapped) Unwrap() error { return e }
 func TestErrorChain_stopsOnACycle(t *testing.T) {
 	t.Parallel()
 
-	if got := len(errorChain(selfWrapped{})); got != maxErrorChain {
+	if got := len(inspectError(selfWrapped{}).chain); got != maxErrorChain {
 		t.Errorf("errorChain has %d entries, want %d", got, maxErrorChain)
 	}
-	if got := errorClass(selfWrapped{}); got != "flare.selfWrapped" {
+	if got := inspectError(selfWrapped{}).class; got != "flare.selfWrapped" {
 		t.Errorf("errorClass = %q", got)
 	}
 }
@@ -114,6 +114,13 @@ func TestPreviousErrors(t *testing.T) {
 		},
 		{"joined", errors.Join(pathErr, errors.New("boom")), nil},
 		{
+			"wrapped error with Error and Unwrap methods that panic",
+			&fs.PathError{Op: "open", Path: "x", Err: (*declinedError)(nil)},
+			[]previousError{
+				{ExceptionClass: "*flare.declinedError", Message: "<nil>", Stacktrace: []frame{}},
+			},
+		},
+		{
 			"joined under a fmt.Errorf layer",
 			fmt.Errorf("saving: %w", errors.Join(pathErr, errors.New("boom"))),
 			[]previousError{
@@ -126,7 +133,7 @@ func TestPreviousErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := previousErrors(tt.err); !reflect.DeepEqual(got, tt.want) {
+			if got := inspectError(tt.err).previous; !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("previousErrors = %#v, want %#v", got, tt.want)
 			}
 		})
@@ -136,9 +143,9 @@ func TestPreviousErrors(t *testing.T) {
 func TestPreviousErrors_stopsOnACycle(t *testing.T) {
 	t.Parallel()
 
-	previous := previousErrors(selfWrapped{})
-	if len(previous) != maxErrorChain-1 {
-		t.Fatalf("previousErrors has %d entries, want %d", len(previous), maxErrorChain-1)
+	previous := inspectError(selfWrapped{}).previous
+	if len(previous) != maxPreviousErrors {
+		t.Fatalf("previousErrors has %d entries, want %d", len(previous), maxPreviousErrors)
 	}
 	if previous[0].ExceptionClass != "flare.selfWrapped" || previous[0].Message != "loop" {
 		t.Errorf("previousErrors[0] = %#v", previous[0])
