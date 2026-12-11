@@ -82,6 +82,7 @@ The app listens on http://localhost:8000. `./traffic.sh` sends a mix of requests
 | `go run . shop:daily-report` | A command with one query for each product. The schedule runs it every minute. |
 | `go run . shop:send-newsletter` | A command that dispatches a job for each customer. |
 | `go run . import` | A command that logs one record. |
+| `go run . flare:test` | The command of `flarelaravel` that sends a test error and tells you if Flare accepted it. |
 
 The confirmation mail fails for every seventh order, so Flare gets a report of a failed job.
 

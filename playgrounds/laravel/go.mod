@@ -5,7 +5,7 @@ go 1.27
 ignore ./node_modules
 
 require (
-	github.com/spatie/flare-client-go v0.2.0
+	github.com/spatie/flare-client-go v0.2.1-0.20261211141125-9fbebd4553cd
 	github.com/spatie/flare-client-go/flarelaravel v0.0.0
 	go.laravel.com v0.2.0
 )
