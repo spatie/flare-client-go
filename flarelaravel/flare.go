@@ -77,7 +77,8 @@ func New(opts ...flare.Option) *Package {
 	return &Package{opts: opts}
 }
 
-// Register hooks Flare into the application's errors, logs, and requests.
+// Register hooks Flare into the application's errors, logs, and requests,
+// and adds the flare:test command.
 func (p *Package) Register(app *laravel.Registrar) error {
 	client, err := p.start(app)
 	if err != nil {
@@ -91,6 +92,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	app.Middleware(func(m *laravel.Middleware) {
 		m.Global.Prepend(describeRequest{client: client})
 	})
+	app.Commands(testCommand{pkg: p})
 
 	return nil
 }

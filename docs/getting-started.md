@@ -40,6 +40,18 @@ defer func() {
 
 A client with an empty key sends nothing. You do not need extra checks for local development.
 
+## Check your setup
+
+`SendTestReport` sends a test error to Flare and waits for the answer. Call it once to see that your key works:
+
+```go
+if err := client.SendTestReport(ctx); err != nil {
+	log.Fatal(err)
+}
+```
+
+The error tells you why sending failed. It is `flare.ErrNoKey` for a client without a key, and a `*flare.HTTPError` with status 401 or 403 for a wrong key.
+
 ## Report errors
 
 ```go

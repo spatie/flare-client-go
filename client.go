@@ -17,6 +17,9 @@ import (
 const (
 	queueSize          = 100
 	recoverFlushWindow = 2 * time.Second
+
+	testErrorClass   = "FlareTestError"
+	testErrorMessage = "This is an error to test if the integration with Flare works."
 )
 
 // Client sends errors, logs, and traces to Flare. Create one with [New] and
@@ -121,6 +124,20 @@ func (c *Client) ReportPanic(ctx context.Context, recovered any, opts ...ReportO
 	recordOnSpan(ctx, o)
 	c.linkToTrace(ctx, o)
 	c.enqueue(o)
+}
+
+// SendTestReport sends a test error to Flare and waits for the answer. Use
+// it to check your setup: it returns why sending failed, such as [ErrNoKey]
+// or an [*HTTPError] for a wrong API key.
+func (c *Client) SendTestReport(ctx context.Context, opts ...ReportOption) error {
+	if c.cfg.key == "" {
+		return ErrNoKey
+	}
+
+	o := newOccurrence(c.attributes(ctx), errorInfo{class: testErrorClass}, testErrorMessage, callers(1), false, opts)
+	c.linkToTrace(ctx, o)
+
+	return c.send(ctx, c.buildReport(o))
 }
 
 // Recover reports a panic to Flare, waits up to two seconds for it to be
