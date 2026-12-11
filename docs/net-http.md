@@ -23,7 +23,7 @@ client.Report(r.Context(), err)
 
 ## Good to know
 
-- **Route names come from `http.ServeMux` patterns.** With other routers, spans are named after the HTTP method only.
+- **Route names come from `http.ServeMux` patterns.** With other routers, spans are named after the HTTP method only. For Gin, use the [Gin middleware](gin.md).
 - **Request headers and bodies are not sent.** The URL with its query string, the user agent and the client's IP address are sent.
 - **Credentials in URLs are redacted.** The user name and the password become `REDACTED`. So do the values of signed URL parameters, such as `X-Amz-Signature` and `signature`.
 - **Sensitive query parameters are redacted.** These are the parameters with the name `token`, `access_token`, `password`, `secret`, `key` or `api_key`, in any letter case. Use `flare.WithCensoredQueryParameters("pin")` to add your own names. Other query values are sent as they are.

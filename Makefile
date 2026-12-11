@@ -1,6 +1,6 @@
-MODULES := . flarelaravel playgrounds/http playgrounds/laravel
+MODULES := . flaregin flarelaravel playgrounds/http playgrounds/laravel
 # The Laravel playground's tests need a database.
-TEST_MODULES := . flarelaravel playgrounds/http
+TEST_MODULES := . flaregin flarelaravel playgrounds/http
 
 .PHONY: test lint lint-fix fmt tidy
 

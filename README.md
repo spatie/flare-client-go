@@ -32,6 +32,7 @@ We highly appreciate you sending us a postcard from your hometown, mentioning wh
 
 - [Getting started](docs/getting-started.md): errors, logs, traces and options.
 - [net/http](docs/net-http.md): middleware for the standard library.
+- [Gin](docs/gin.md): middleware for the Gin framework.
 - [Laravel Go](docs/laravel-go.md): integration with the Laravel Go framework.
 
 You can install the package with `go get`:
