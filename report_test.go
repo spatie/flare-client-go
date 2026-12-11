@@ -99,6 +99,7 @@ func TestPreviousErrors(t *testing.T) {
 			"typed error under a fmt.Errorf layer under a typed error",
 			&declinedError{Code: "io", Err: fmt.Errorf("reading card: %w", pathErr)},
 			[]previousError{
+				{ExceptionClass: "error", Message: "reading card: open x: file does not exist", Stacktrace: []frame{}},
 				{ExceptionClass: "*fs.PathError", Message: "open x: file does not exist", Stacktrace: []frame{}},
 				{ExceptionClass: "error", Message: "file does not exist", Stacktrace: []frame{}},
 			},
@@ -107,6 +108,7 @@ func TestPreviousErrors(t *testing.T) {
 			"only generic errors",
 			fmt.Errorf("a: %w", fmt.Errorf("b: %w", errors.New("boom"))),
 			[]previousError{
+				{ExceptionClass: "error", Message: "b: boom", Stacktrace: []frame{}},
 				{ExceptionClass: "error", Message: "boom", Stacktrace: []frame{}},
 			},
 		},

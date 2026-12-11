@@ -242,9 +242,9 @@ type previousError struct {
 	Stacktrace     []frame `json:"stacktrace"`
 }
 
-// previousErrors returns the errors below the one that names the report,
-// the direct cause first. A fmt.Errorf layer is left out, because its text
-// is already in the message of the error above it. Errors joined with
+// previousErrors returns every error below the one that names the report,
+// the direct cause first. An error whose type says nothing about it, such
+// as a fmt.Errorf layer, gets the class "error". Errors joined with
 // errors.Join or several %w verbs are not followed.
 func previousErrors(err error) []previousError {
 	var links []error
@@ -259,9 +259,6 @@ func previousErrors(err error) []previousError {
 	var previous []previousError
 	for _, link := range links[named+1:] {
 		class := fmt.Sprintf("%T", link)
-		if class == "*fmt.wrapError" {
-			continue
-		}
 		if slices.Contains(genericTypes, class) {
 			class = genericClass
 		}
