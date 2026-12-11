@@ -846,3 +846,53 @@ func TestResourceAttributes_languageVersion(t *testing.T) {
 		t.Errorf("flare.language.version = %q, want the version without the go prefix", got)
 	}
 }
+
+func TestClient_SendTestReport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sends a test error and waits for it", func(t *testing.T) {
+		t.Parallel()
+
+		client, requests := newTestClient(t, http.StatusCreated, WithGlobalContext("shop", map[string]any{"id": 7}))
+		if err := client.SendTestReport(t.Context()); err != nil {
+			t.Fatalf("SendTestReport: %v", err)
+		}
+
+		body := next(t, requests).body
+		if body["exceptionClass"] != "FlareTestError" || body["handled"] != true {
+			t.Errorf("class = %v / handled %v, want a handled FlareTestError", body["exceptionClass"], body["handled"])
+		}
+		if body["message"] != "This is an error to test if the integration with Flare works." {
+			t.Errorf("message = %v", body["message"])
+		}
+		if method := topFrame(t, body)["method"]; method != "TestClient_SendTestReport.func1" {
+			t.Errorf("top frame = %v, want the caller of SendTestReport", method)
+		}
+		if custom := body["attributes"].(map[string]any)["context.custom"]; custom == nil {
+			t.Error("context.custom is missing, want the context of every report")
+		}
+	})
+
+	t.Run("returns why Flare refused it", func(t *testing.T) {
+		t.Parallel()
+
+		client, _ := newTestClient(t, http.StatusUnauthorized)
+
+		var refused *HTTPError
+		if err := client.SendTestReport(t.Context()); !errors.As(err, &refused) || refused.StatusCode != http.StatusUnauthorized {
+			t.Errorf("error = %v, want an HTTPError for a 401", err)
+		}
+	})
+
+	t.Run("fails without a key", func(t *testing.T) {
+		t.Parallel()
+
+		client, err := New("")
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := client.SendTestReport(t.Context()); !errors.Is(err, ErrNoKey) {
+			t.Errorf("error = %v, want ErrNoKey", err)
+		}
+	})
+}
