@@ -854,7 +854,7 @@ func TestClient_SendTestReport(t *testing.T) {
 		t.Parallel()
 
 		client, requests := newTestClient(t, http.StatusCreated, WithGlobalContext("shop", map[string]any{"id": 7}))
-		if err := client.SendTestReport(t.Context()); err != nil {
+		if err := client.SendTestReport(t.Context(), WithAttribute("process.command", "flare:test")); err != nil {
 			t.Fatalf("SendTestReport: %v", err)
 		}
 
@@ -868,8 +868,12 @@ func TestClient_SendTestReport(t *testing.T) {
 		if method := topFrame(t, body)["method"]; method != "TestClient_SendTestReport.func1" {
 			t.Errorf("top frame = %v, want the caller of SendTestReport", method)
 		}
-		if custom := body["attributes"].(map[string]any)["context.custom"]; custom == nil {
+		attrs := body["attributes"].(map[string]any)
+		if attrs["context.custom"] == nil {
 			t.Error("context.custom is missing, want the context of every report")
+		}
+		if attrs["process.command"] != "flare:test" {
+			t.Errorf("process.command = %v, want the attribute of the report option", attrs["process.command"])
 		}
 	})
 

@@ -129,12 +129,12 @@ func (c *Client) ReportPanic(ctx context.Context, recovered any, opts ...ReportO
 // SendTestReport sends a test error to Flare and waits for the answer. Use
 // it to check your setup: it returns why sending failed, such as [ErrNoKey]
 // or an [*HTTPError] for a wrong API key.
-func (c *Client) SendTestReport(ctx context.Context) error {
+func (c *Client) SendTestReport(ctx context.Context, opts ...ReportOption) error {
 	if c.cfg.key == "" {
 		return ErrNoKey
 	}
 
-	o := newOccurrence(c.attributes(ctx), errorInfo{class: testErrorClass}, testErrorMessage, callers(1), false, nil)
+	o := newOccurrence(c.attributes(ctx), errorInfo{class: testErrorClass}, testErrorMessage, callers(1), false, opts)
 	c.linkToTrace(ctx, o)
 
 	return c.send(ctx, c.buildReport(o))
