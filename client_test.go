@@ -215,6 +215,87 @@ func TestClient_Report_options(t *testing.T) {
 	}
 }
 
+func TestClient_Report_previous(t *testing.T) {
+	t.Parallel()
+
+	declined := &declinedError{Code: "insufficient_funds", Err: errors.New("the issuer declined the charge")}
+
+	wrapped := []any{map[string]any{
+		"exceptionClass": "error",
+		"message":        "the issuer declined the charge",
+		"stacktrace":     []any{},
+	}}
+
+	tests := []struct {
+		name         string
+		report       func(*Client)
+		wantClass    string
+		wantMessage  string
+		wantPrevious any
+	}{
+		{
+			name:         "an error that wraps nothing",
+			report:       func(c *Client) { c.Report(context.Background(), errors.New("boom")) },
+			wantClass:    "error",
+			wantMessage:  "boom",
+			wantPrevious: nil,
+		},
+		{
+			name: "a wrapped error",
+			report: func(c *Client) {
+				c.Report(context.Background(), fmt.Errorf("checkout order %d: %w", 12, declined))
+			},
+			wantClass:    "*flare.declinedError",
+			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
+			wantPrevious: wrapped,
+		},
+		{
+			name: "a wrapped error with its own class",
+			report: func(c *Client) {
+				c.Report(context.Background(), fmt.Errorf("checkout order %d: %w", 12, declined), WithClass("PaymentFailed"))
+			},
+			wantClass:    "PaymentFailed",
+			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
+			wantPrevious: wrapped,
+		},
+		{
+			name: "a panic with a wrapped error",
+			report: func(c *Client) {
+				func() {
+					defer func() { c.ReportPanic(context.Background(), recover()) }()
+					panic(fmt.Errorf("checkout order %d: %w", 12, declined))
+				}()
+			},
+			wantClass:    "*flare.declinedError",
+			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
+			wantPrevious: wrapped,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client, requests := newTestClient(t, http.StatusCreated)
+
+			tt.report(client)
+			flush(t, client)
+
+			got := next(t, requests)
+			if got.body["exceptionClass"] != tt.wantClass {
+				t.Errorf("exceptionClass = %v, want %v", got.body["exceptionClass"], tt.wantClass)
+			}
+			if got.body["message"] != tt.wantMessage {
+				t.Errorf("message = %v, want %v", got.body["message"], tt.wantMessage)
+			}
+			// A missing key reads as nil.
+			if previous := got.body["previous"]; !reflect.DeepEqual(previous, tt.wantPrevious) {
+				t.Errorf("previous = %v, want %v", previous, tt.wantPrevious)
+			}
+		})
+	}
+}
+
 func TestClient_Report_ignoresNil(t *testing.T) {
 	t.Parallel()
 
@@ -764,4 +845,58 @@ func TestResourceAttributes_languageVersion(t *testing.T) {
 	if got, _ := attrs["flare.language.version"].(string); got == "" || strings.HasPrefix(got, "go") {
 		t.Errorf("flare.language.version = %q, want the version without the go prefix", got)
 	}
+}
+
+func TestClient_SendTestReport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sends a test error and waits for it", func(t *testing.T) {
+		t.Parallel()
+
+		client, requests := newTestClient(t, http.StatusCreated, WithGlobalContext("shop", map[string]any{"id": 7}))
+		if err := client.SendTestReport(t.Context(), WithAttribute("process.command", "flare:test")); err != nil {
+			t.Fatalf("SendTestReport: %v", err)
+		}
+
+		body := next(t, requests).body
+		if body["exceptionClass"] != "FlareTestError" || body["handled"] != true {
+			t.Errorf("class = %v / handled %v, want a handled FlareTestError", body["exceptionClass"], body["handled"])
+		}
+		if body["message"] != "This is an error to test if the integration with Flare works." {
+			t.Errorf("message = %v", body["message"])
+		}
+		if method := topFrame(t, body)["method"]; method != "TestClient_SendTestReport.func1" {
+			t.Errorf("top frame = %v, want the caller of SendTestReport", method)
+		}
+		attrs := body["attributes"].(map[string]any)
+		if attrs["context.custom"] == nil {
+			t.Error("context.custom is missing, want the context of every report")
+		}
+		if attrs["process.command"] != "flare:test" {
+			t.Errorf("process.command = %v, want the attribute of the report option", attrs["process.command"])
+		}
+	})
+
+	t.Run("returns why Flare refused it", func(t *testing.T) {
+		t.Parallel()
+
+		client, _ := newTestClient(t, http.StatusUnauthorized)
+
+		var refused *HTTPError
+		if err := client.SendTestReport(t.Context()); !errors.As(err, &refused) || refused.StatusCode != http.StatusUnauthorized {
+			t.Errorf("error = %v, want an HTTPError for a 401", err)
+		}
+	})
+
+	t.Run("fails without a key", func(t *testing.T) {
+		t.Parallel()
+
+		client, err := New("")
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := client.SendTestReport(t.Context()); !errors.Is(err, ErrNoKey) {
+			t.Errorf("error = %v, want ErrNoKey", err)
+		}
+	})
 }

@@ -40,6 +40,18 @@ defer func() {
 
 A client with an empty key sends nothing. You do not need extra checks for local development.
 
+## Check your setup
+
+`SendTestReport` sends a test error to Flare and waits for the answer. Call it once to see that your key works:
+
+```go
+if err := client.SendTestReport(ctx); err != nil {
+	log.Fatal(err)
+}
+```
+
+The error tells you why sending failed. It is `flare.ErrNoKey` for a client without a key, and a `*flare.HTTPError` with status 401 or 403 for a wrong key.
+
 ## Report errors
 
 ```go
@@ -140,6 +152,7 @@ Any library with OpenTelemetry instrumentation works with it.
 ## Good to know
 
 - **Most Go errors have no useful type.** Flare shows the type of the error, such as `*fs.PathError`. Errors made with `errors.New` and `fmt.Errorf` all share one type, so they show as `error`. Use `WithClass` to name them.
+- **Wrapped errors show as previous exceptions.** When the reported error wraps other errors, Flare shows them below it, the direct cause first. Each one shows its own type and message. An error without a type of its own, such as one made by `errors.New` or a `fmt.Errorf` layer, shows as `error`. An error made by `errors.Join`, or by `fmt.Errorf` with several `%w`, is the last one shown: the errors inside it are not followed. Wrapped errors have no stack trace of their own. Flare keeps the first five.
 - **Go errors have no stack trace.** The stack trace of a report shows where `Report` was called, not where the error was created. Report an error close to where it happens. Panics do show the place of the panic.
 - **Code snippets need the source files.** Flare shows them when the Go source is on the machine that runs the binary. In most production images it is not.
 - **`Report`, logging and tracing never block.** If Flare is slow or down, reports are dropped. `Recover`, `Flush` and `Shutdown` do wait.

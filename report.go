@@ -21,6 +21,8 @@ const (
 	maxMessageSize   = 10_000
 	maxAttributeSize = 16_000
 	maxErrorChain    = 32
+	// Flare keeps no more previous exceptions than this.
+	maxPreviousErrors = 5
 	// Flare rejects larger reports.
 	maxReportSize = 500_000
 )
@@ -31,6 +33,7 @@ type occurrence struct {
 	class        string
 	message      string
 	chain        []string
+	previous     []previousError
 	seenAt       time.Time
 	trackingUUID string
 	pcs          []uintptr
@@ -45,12 +48,13 @@ type occurrence struct {
 }
 
 func newOccurrence(
-	attributes map[string]any, class, message string, chain []string, pcs []uintptr, panicked bool, opts []ReportOption,
+	attributes map[string]any, info errorInfo, message string, pcs []uintptr, panicked bool, opts []ReportOption,
 ) *occurrence {
 	cfg := reportConfig{attributes: attributes}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	class := info.class
 	if cfg.class != "" {
 		class = cfg.class
 	}
@@ -58,7 +62,8 @@ func newOccurrence(
 	return &occurrence{
 		class:        class,
 		message:      truncate(message, maxMessageSize),
-		chain:        chain,
+		chain:        info.chain,
+		previous:     info.previous,
 		seenAt:       time.Now(),
 		trackingUUID: newUUID(),
 		pcs:          pcs,
@@ -72,18 +77,19 @@ func newOccurrence(
 
 // report is the JSON body of POST /v1/errors.
 type report struct {
-	ExceptionClass string         `json:"exceptionClass"`
-	Message        string         `json:"message"`
-	SeenAtUnixNano int64          `json:"seenAtUnixNano"`
-	TrackingUUID   string         `json:"trackingUuid"`
-	Handled        bool           `json:"handled"`
-	Grouping       Grouping       `json:"overriddenGrouping,omitempty"`
-	Attributes     map[string]any `json:"attributes"`
-	Events         []struct{}     `json:"events"`
-	Stacktrace     []frame        `json:"stacktrace"`
-	TraceID        string         `json:"traceId,omitempty"`
-	SpanID         string         `json:"spanId,omitempty"`
-	TraceSampled   *bool          `json:"traceSampled,omitempty"`
+	ExceptionClass string          `json:"exceptionClass"`
+	Message        string          `json:"message"`
+	SeenAtUnixNano int64           `json:"seenAtUnixNano"`
+	TrackingUUID   string          `json:"trackingUuid"`
+	Handled        bool            `json:"handled"`
+	Grouping       Grouping        `json:"overriddenGrouping,omitempty"`
+	Attributes     map[string]any  `json:"attributes"`
+	Events         []struct{}      `json:"events"`
+	Stacktrace     []frame         `json:"stacktrace"`
+	Previous       []previousError `json:"previous,omitempty"`
+	TraceID        string          `json:"traceId,omitempty"`
+	SpanID         string          `json:"spanId,omitempty"`
+	TraceSampled   *bool           `json:"traceSampled,omitempty"`
 }
 
 func (c *Client) buildReport(o *occurrence) report {
@@ -121,6 +127,7 @@ func (c *Client) buildReport(o *occurrence) report {
 		Attributes:     attributes,
 		Events:         []struct{}{},
 		Stacktrace:     c.stacktrace(frames),
+		Previous:       o.previous,
 	}
 	if o.traceID != "" {
 		r.TraceID, r.SpanID, r.TraceSampled = o.traceID, o.spanID, &o.traceSampled
@@ -203,30 +210,80 @@ const genericClass = "error"
 // genericTypes are what errors.New, fmt.Errorf and errors.Join return.
 var genericTypes = []string{"*errors.errorString", "*fmt.wrapError", "*fmt.wrapErrors", "*errors.joinError"}
 
-// errorClass returns the first type in the chain of err that says
-// something about the error, such as "*fs.PathError".
-func errorClass(err error) string {
-	for range maxErrorChain {
-		if err == nil {
-			break
-		}
-		if class := fmt.Sprintf("%T", err); !slices.Contains(genericTypes, class) {
-			return class
-		}
-		err = errors.Unwrap(err)
-	}
-
-	return genericClass
+func typeName(err error) string {
+	return fmt.Sprintf("%T", err)
 }
 
-// errorChain returns the type of err and of the errors it wraps.
-func errorChain(err error) []string {
-	var chain []string
-	for ; err != nil && len(chain) < maxErrorChain; err = errors.Unwrap(err) {
-		chain = append(chain, fmt.Sprintf("%T", err))
+func isGeneric(err error) bool {
+	return slices.Contains(genericTypes, typeName(err))
+}
+
+// unwrap is errors.Unwrap, but it survives an Unwrap method that panics,
+// such as one on a nil pointer.
+func unwrap(err error) (wrapped error) {
+	defer func() { _ = recover() }()
+
+	return errors.Unwrap(err)
+}
+
+// previousError is an error that the reported error wraps. A wrapped Go
+// error has no stack trace of its own, so Stacktrace is always empty.
+type previousError struct {
+	ExceptionClass string  `json:"exceptionClass"`
+	Message        string  `json:"message"`
+	Stacktrace     []frame `json:"stacktrace"`
+}
+
+// errorInfo is what a report takes from an error and the errors it wraps.
+type errorInfo struct {
+	// class is the first type in the chain that says something about the
+	// error, such as "*fs.PathError".
+	class string
+	// chain is the type of the error and of the errors it wraps.
+	chain []string
+	// previous holds the errors below the one that names the report, the
+	// direct cause first.
+	previous []previousError
+}
+
+// inspectError walks err with errors.Unwrap. Errors joined with errors.Join
+// or several %w verbs are not followed.
+func inspectError(err error) errorInfo {
+	var links []error
+	for ; err != nil && len(links) < maxErrorChain; err = unwrap(err) {
+		links = append(links, err)
 	}
 
-	return chain
+	info := errorInfo{class: genericClass}
+	for _, link := range links {
+		info.chain = append(info.chain, typeName(link))
+	}
+
+	// Without a typed error, the outermost error names the report.
+	named := slices.IndexFunc(links, func(link error) bool { return !isGeneric(link) })
+	if named < 0 {
+		named = 0
+	} else {
+		info.class = typeName(links[named])
+	}
+
+	for _, link := range links[min(named+1, len(links)):] {
+		if len(info.previous) == maxPreviousErrors {
+			break
+		}
+		class := genericClass
+		if !isGeneric(link) {
+			class = typeName(link)
+		}
+		info.previous = append(info.previous, previousError{
+			ExceptionClass: class,
+			// Unlike link.Error(), fmt survives an Error method that panics.
+			Message:    truncate(fmt.Sprint(link), maxMessageSize),
+			Stacktrace: []frame{},
+		})
+	}
+
+	return info
 }
 
 func newUUID() string {
