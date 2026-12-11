@@ -220,19 +220,25 @@ func TestClient_Report_previous(t *testing.T) {
 
 	declined := &declinedError{Code: "insufficient_funds", Err: errors.New("the issuer declined the charge")}
 
+	wrapped := []any{map[string]any{
+		"exceptionClass": "error",
+		"message":        "the issuer declined the charge",
+		"stacktrace":     []any{},
+	}}
+
 	tests := []struct {
 		name         string
 		report       func(*Client)
 		wantClass    string
 		wantMessage  string
-		wantPrevious string
+		wantPrevious any
 	}{
 		{
 			name:         "an error that wraps nothing",
 			report:       func(c *Client) { c.Report(context.Background(), errors.New("boom")) },
 			wantClass:    "error",
 			wantMessage:  "boom",
-			wantPrevious: "",
+			wantPrevious: nil,
 		},
 		{
 			name: "a wrapped error",
@@ -241,7 +247,16 @@ func TestClient_Report_previous(t *testing.T) {
 			},
 			wantClass:    "*flare.declinedError",
 			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
-			wantPrevious: `[{"exceptionClass":"error","message":"the issuer declined the charge","stacktrace":[]}]`,
+			wantPrevious: wrapped,
+		},
+		{
+			name: "a wrapped error with its own class",
+			report: func(c *Client) {
+				c.Report(context.Background(), fmt.Errorf("checkout order %d: %w", 12, declined), WithClass("PaymentFailed"))
+			},
+			wantClass:    "PaymentFailed",
+			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
+			wantPrevious: wrapped,
 		},
 		{
 			name: "a panic with a wrapped error",
@@ -253,7 +268,7 @@ func TestClient_Report_previous(t *testing.T) {
 			},
 			wantClass:    "*flare.declinedError",
 			wantMessage:  "checkout order 12: card declined (insufficient_funds): the issuer declined the charge",
-			wantPrevious: `[{"exceptionClass":"error","message":"the issuer declined the charge","stacktrace":[]}]`,
+			wantPrevious: wrapped,
 		},
 	}
 
@@ -273,16 +288,9 @@ func TestClient_Report_previous(t *testing.T) {
 			if got.body["message"] != tt.wantMessage {
 				t.Errorf("message = %v, want %v", got.body["message"], tt.wantMessage)
 			}
-			previous, found := got.body["previous"]
-			if tt.wantPrevious == "" {
-				if found {
-					t.Errorf("previous = %v, want no previous key", previous)
-				}
-
-				return
-			}
-			if encoded, _ := json.Marshal(previous); string(encoded) != tt.wantPrevious {
-				t.Errorf("previous = %s, want %s", encoded, tt.wantPrevious)
+			// A missing key reads as nil.
+			if previous := got.body["previous"]; !reflect.DeepEqual(previous, tt.wantPrevious) {
+				t.Errorf("previous = %v, want %v", previous, tt.wantPrevious)
 			}
 		})
 	}
