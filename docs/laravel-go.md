@@ -1,6 +1,6 @@
 # Laravel Go
 
-The integration needs Go 1.27 or later.
+The integration needs Go 1.27 or later and Laravel Go v0.3.0 or later. When upgrading an existing application, follow Laravel's [v0.3 upgrade guide](https://github.com/laravel/go-framework/blob/v0.3.0/docs/upgrade.md), including the `auth.Authenticatable` methods on your user type. Keep `AuthIdentifier` equal to the previous textual ID so existing sessions still match.
 
 ```sh
 go get github.com/spatie/flare-client-go/flarelaravel
