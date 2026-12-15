@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -482,6 +483,12 @@ type customer struct {
 	Name  string
 	Email string
 }
+
+func (c customer) AuthIdentifier() string { return strconv.FormatInt(c.ID, 10) }
+
+func (customer) AuthPassword() string { return "" }
+
+func (customer) AuthRememberToken() string { return "" }
 
 func TestPackage_reportsTheLoggedInUser(t *testing.T) {
 	app, flush := newApp(t, "test-key", WithUser(func(user *customer) User {
