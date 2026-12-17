@@ -94,7 +94,7 @@ func Store(r *web.Request) *web.Response {
 				Quantity:  lines[i].quantity,
 				Price:     lines[i].product.Price,
 			}
-			if err := model.CreateRelated(ctx, &order, "items", &item); err != nil {
+			if err := model.CreateRelated(ctx, &order, &item, "items"); err != nil {
 				return err
 			}
 			if err := model.Decrement(ctx, &lines[i].product, "stock", lines[i].quantity); err != nil {

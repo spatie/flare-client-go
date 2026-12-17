@@ -42,7 +42,7 @@ func database(ctx context.Context) error {
 
 	for items := 1; items <= 4; items++ {
 		_, err := factories.TotaledOrder.
-			Has("items", items, factories.OrderItem).
+			Has(items, factories.OrderItem, "items").
 			Recycle(customers, products).
 			CreateMany(ctx, 30)
 		if err != nil {
