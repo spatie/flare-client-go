@@ -1,6 +1,10 @@
 # Laravel Go
 
-The integration needs Go 1.27 or later and Laravel Go v0.4.0 or later. When upgrading an existing application, follow Laravel's [upgrade guide](https://github.com/laravel/go-framework/blob/v0.4.0/docs/upgrade.md), including the relationship API changes and `auth.Authenticatable` methods on your user type. Keep `AuthIdentifier` equal to the previous textual ID so existing sessions still match.
+The integration needs Go 1.27 or later and Laravel Go v0.5.0 or later. When upgrading an existing application, follow Laravel's [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md), applying every section since your current version. Mailables' `Build`, notifications' `Messages` and `validation.Input.Mismatches` now receive a `context.Context` first.
+
+Lost database connections now trigger one query retry outside transactions, including writes. Protect writes that must not repeat with a unique index or equivalent idempotency protection. Guest and login rate limits group IPv6 addresses by `/64`. Custom IP-based rate-limit keys can use `r.IPNetwork()`.
+
+Applications upgrading from before v0.4 must also migrate relationship APIs and implement `auth.Authenticatable` on their user type. Keep `AuthIdentifier` equal to the previous textual ID so existing sessions still match.
 
 ```sh
 go get github.com/spatie/flare-client-go/flarelaravel
