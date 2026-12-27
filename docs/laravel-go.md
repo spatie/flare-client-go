@@ -1,6 +1,16 @@
 # Laravel Go
 
-The integration needs Go 1.27 or later and Laravel Go v0.5.0 or later. When upgrading an existing application, follow Laravel's [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md), applying every section since your current version. Mailables' `Build`, notifications' `Messages` and `validation.Input.Mismatches` now receive a `context.Context` first.
+The integration needs Go 1.27 or later and Laravel Go v0.7.0 or later. When upgrading an existing application, follow Laravel's [upgrade guide](https://github.com/laravel/go-framework/blob/v0.7.0/docs/upgrade.md), applying every section since your current version.
+
+## Upgrading to flarelaravel/v0.3.3
+
+Apply the framework's v0.6 and v0.7 steps in order. Check inferred table and resource parameter names, rename `Middleware.Proxies` to `TrustedProxies`, and use the exact constructor return type when resolving pointer services. Laravel now rejects incorrectly declared optional command and job methods at startup. Compare `numeric.Decimal` values with `Equal` or `Cmp`, and give chain failure callbacks a `Catch(context.Context, error) error` method.
+
+Review the framework's behavior changes before deploying, including automatic login throttling, per-parent relationship limits, MySQL upsert and deadlock handling, `ASSET_URL`, and unattended prompt defaults. The integration's `Install` and configuration APIs are unchanged.
+
+## Upgrading from before v0.5
+
+Mailables' `Build`, notifications' `Messages` and `validation.Input.Mismatches` receive a `context.Context` first.
 
 Lost database connections now trigger one query retry outside transactions, including writes. Protect writes that must not repeat with a unique index or equivalent idempotency protection. Guest and login rate limits group IPv6 addresses by `/64`. Custom IP-based rate-limit keys can use `r.IPNetwork()`.
 
